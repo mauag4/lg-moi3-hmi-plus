@@ -19,14 +19,17 @@ public class MenuPatchTest {
     public static void main(String[] args) throws Exception {
         int[] kinds = (int[]) call("kinds", new Class<?>[0]);
         System.out.println("  rows " + Arrays.toString(kinds));
-        check(Arrays.equals(kinds, new int[]{502, 503, 506}), "menu = Vehicle preferences, Updates & information, Credits");
+        check(Arrays.equals(kinds, new int[]{500, 502, 503, 506}),
+                "menu = Full Link, Vehicle preferences, Updates & information, Credits");
+        check("Full Link (Android Auto)".equals(call("label", new Class<?>[]{int.class}, 500)), "500 shown as Full Link (Android Auto)");
+        check("Full Link (Android Auto)".equals(call("title", new Class<?>[]{int.class}, 2)), "page 2 heading = Full Link (Android Auto)");
         for (int kind : kinds) {
             String label = (String) call("label", new Class<?>[]{int.class}, kind);
             check(label != null && !label.isEmpty(), "row " + kind + " label: " + label);
         }
         Class<?> filter = Class.forName("moi3.performance.MenuFilter");
         Method top = filter.getMethod("top", int[].class);
-        check(Arrays.equals((int[]) top.invoke(null, (Object) new int[]{500, 501}), new int[]{500, 501}),
+        check(Arrays.equals((int[]) top.invoke(null, (Object) new int[]{501, 504}), new int[]{501, 504}),
                 "never returns an empty menu");
         System.out.println("\nRESULT: " + (failures == 0 ? "ALL PASSED" : failures + " FAILED"));
         System.exit(failures == 0 ? 0 : 1);

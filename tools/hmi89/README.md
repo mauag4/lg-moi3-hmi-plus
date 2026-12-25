@@ -75,6 +75,61 @@ Two problems, both seen in car logs:
 real `DrivingProfileMemory`. It fails on the unpatched tile-runtime and passes
 on the patched one.
 
+## h89c15: Full Link (Android Auto) section, compact bar (experimental)
+
+- The HMI+ main menu gets "Full Link (Android Auto)" (the unused Display &
+  tiles entry, 500, renamed; its page shows only these rows):
+  - "Android Auto en pantalla completa" (moved from Vehicle preferences);
+  - "Barra lateral compacta (experimental)", off by default;
+  - "Barra compacta: lado izquierdo / derecho";
+  - "Posicion de la imagen" (moved from Updates & information).
+  Settings apply at the next phone connection; files in `/vw/moi3-hmi-trial/`
+  (`aa-fullscreen`, `aa-compact`, `aa-side`, `aa-position` `.properties`).
+- Compact bar: with full screen and compact bar on, the climate and menu bar
+  views are not parked; they are drawn at half size (their widget transform)
+  in a 100 px column on the chosen side, centred vertically, and every widget's
+  touch area (touch insets) is moved to where it is drawn. The Android Auto
+  picture leaves that column free (1452 or 1460 px wide). The status bar and
+  the App Connect tab strip are still hidden. The first time per session the
+  widget trees of those views are written to `/data/hmiplus-aa-wide.log` for
+  the next layout (menu button full size, drive mode button, rounded drawer).
+  Untested on the car: drawing or taps may not line up.
+
+## h89c14: boot guard, boot history, driving profile at start
+
+- Boot guard: c9-c13 cleared the launch counter only after the HMI had run for
+  90 s, so two starts that were switched off within 90 s (a short trip, opening
+  the car without driving) made the next start run the factory HMI, without
+  any HMI+ change, until the unit was restarted. Now the counter is cleared as
+  soon as `vw-hmi.service` is active, or when the system stops the launcher in an
+  orderly way. Only an HMI+ JVM that exits with an error within 180 s counts as a
+  failed launch.
+- Boot history: the launcher logs every decision (HMI+ or factory, counter,
+  ready time, JVM exit) to `/data/hmiplus-boot-history.log`. The boot worker
+  adds one summary per boot to `/vw/hmiplus/logs/boot-history.log`: which main
+  class runs, the release, the counter, and the discovery and boot log tails.
+  USB `diagnostics` copies both files.
+- "Vehicle preferences" gets a row after the driving profile memory status:
+  "Modo al encender: ...". Each tap moves to the next profile the car offers
+  (Comfort, Sport, CUPRA, Individual, ...), then back to "el ultimo usado" (the
+  stock memory). With a fixed profile, HMI+ requests it at every start (same
+  conditions as the memory: ignition on, car at standstill), and changes while
+  driving are not saved. Switching "Recordar perfil de conducción" off also
+  clears the fixed profile. Profile names follow the DSI CHARISMAPROFILES
+  numbers (3 = dynamic shown as Sport, 6 = race/sport shown as CUPRA); check
+  them on the car.
+
+- Android Auto connected while another screen is open (climate settings, for
+  example): c13 parked the bars and the App Connect tab strip as soon as the
+  Android Auto view was "activated", even when it was not on screen, so the
+  icons disappeared until the phone was unplugged. aa-wide now hides them only
+  while the Android Auto view and all its parents are visible. Each change is
+  logged with the list of activated views to `/data/hmiplus-aa-wide.log`
+  (persistent, two files of 64 KB), which USB `diagnostics` copies.
+
+`run_tests.sh HMI_JAR HMIPROBE_OUT NAVPROBE_OUT WORK [OLD_PACKAGE]` builds the
+package and runs the installer and JVM tests in one go.
+
 ## Build
 
 Needs Python 3, a JDK (javac, jar; tested with JDK 21) and the factory
@@ -102,7 +157,8 @@ variant.
   - patched backend and hook (`BackendPatchTest`, `ProfileRestoreTest`);
   - menu filter (`MenuPatchTest`);
   - extra rows (`ExtraRowsTest`);
-  - profile hook driver (`ProfileProbeTest`).
+  - profile hook driver (`ProfileProbeTest`);
+  - driving profile at start (`StartupProfileTest`).
 
   Compile them against the factory jar and the built `tile-runtime.jar`.
 

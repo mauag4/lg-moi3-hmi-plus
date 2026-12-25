@@ -7,8 +7,10 @@ Starts from the verified upstream HMI+ 1.0 Beta 1 ZIP and applies only:
   2. Module set: cluster maps + ambient-rgb + HMI+ menu (expert-settings and
      its dependencies). Tiles, monitors and lifecycle sounds are removed.
   3. Cluster boot-runtime: accept the .89 Android Auto stock hashes.
-  4. Launcher template: boot guard (2 short-lived launches -> factory HMI once).
-  5. Installer: uninstall also removes the boot-guard counter.
+  4. Launcher template: boot guard (2 launches that fail before the HMI is ready ->
+     factory HMI once) and a launch history in /data.
+  5. Installer: uninstall also removes the boot-guard files; the boot worker
+     keeps one summary per boot; diagnostics copy both histories.
 The audio-table patch is kept (AA/CarPlay media use the BT gain/EQ profile).
 
 Variant h89b (--no-cluster): skips changes 3 and the .89 AA stock hashes, so
@@ -28,7 +30,9 @@ DSIProxy.addResponseListener (on .89 the driving profile (Charisma) updates only
 reach listeners registered that way) and treats the profile as stale after
 ignition on until the car sends a fresh one. The HMI+ main menu hides Display &
 tiles and Navigation & maps (features not shipped). "Vehicle preferences" gets
-an "Android Auto full screen" switch (VehicleRows). "Updates & information"
+an "Android Auto full screen" switch and (c14) a "driving profile at start"
+row (VehicleRows, StartupProfile: DrivingProfileSettings wraps the memory's
+preference so a fixed profile is requested at every start). "Updates & information"
 gets two extra rows (ExtraRows): "Android Auto position" (SHIFT) and
 "Restart unit" (factory DSIPowerManagement.rebootSystem, double tap).
 tile-runtime gets one extra, fail-safe call in its view factory so the module
@@ -62,15 +66,20 @@ VARIANTS = {
     'h89c11': ('20261205-usb19-h89c11', 2026120562),  # 1560 wide AA, restart + wallpaper rows, diagnostics removed (tested on car)
     'h89c12': ('20261205-usb19-h89c12', 2026120563),  # AA position setting (default 12 px), restart row, skin probe (tested on car)
     'h89c13': ('20261205-usb19-h89c13', 2026120564),  # clean build: AA position default 8 px, no skin probe, full screen switch
+    'h89c14': ('20261225-usb19-h89c14', 2026122565),  # c13 + boot guard cleared on HMI ready / orderly stop, boot history logs,
+                                                      # start profile, bars hidden only while AA is on screen
+    'h89c15': ('20261225-usb19-h89c15', 2026122566),  # c14 + "Full Link (Android Auto)" settings section, experimental
+                                                      # compact bar (left/right), bar widget dump in the aa-wide log
 }
 AA_WIDE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'aa-wide')
-AA_WIDE_LOG = '/tmp/moi3-aa-wide.log'
+AA_WIDE_LOG = '/data/hmiplus-aa-wide.log'   # c14: persistent (was /tmp/moi3-aa-wide.log)
 BACKEND = 'moi3/performance/DrivingProfileBackend.class'
 CLAMP = 'moi3/performance/DrivingProfileBackend$2.class'
 PROFILE_HOOK = 'moi3/performance/DrivingProfileHook.class'
 MENU = 'moi3/performance/HmiPlusSettings.class'
 MENU_FILTER = 'moi3/performance/MenuFilter.class'
 EXTRA_ROWS = 'moi3/performance/ExtraRows.class'
+PROFILE_SETTINGS = 'moi3/performance/DrivingProfileSettings.class'
 PANEL_CLASSES = ['moi3/performance/TileSettingsPanel.class', 'moi3/performance/TileSettingsPanel$Row.class',
                  'moi3/performance/TileSettingsPanel$Row$1.class', 'moi3/performance/TileSettingsPanel$State.class']
 STARTUP = 'de/vw/mib/asl/internal/androidauto/handler/StartupHandler.class'
@@ -88,32 +97,148 @@ LIB = '/lge/app_rw/lib64/libreceiver-lib.so'
 KEEP = ['hmi-i18n', 'tile-runtime', 'datamonitor', 'ambient-rgb', 'expert-settings']
 
 GUARD_FILE = '/data/hmiplus-bootguard'
+LAUNCH_HISTORY = '/data/hmiplus-boot-history.log'
+BOOT_HISTORY = '/vw/hmiplus/logs/boot-history.log'
+# c14 boot guard. c9-c13 reset the counter only after the HMI had run for 90 s,
+# so switching the car off within 90 s of a start counted as a failed launch:
+# two short drives (or a wake-up without driving) and the next start ran the
+# factory HMI once. Now the counter is cleared as soon as the factory HMI
+# reports ready (vw-hmi.service active) or the launcher is stopped in an orderly
+# way (TERM/INT/HUP at shutdown). Only a JVM that exits by itself with an error
+# within 180 s of launch counts. Every decision is logged to LAUNCH_HISTORY.
+# No bare "else" lines: compatibility.adapt() locates the module block by the
+# first "\\nelse\\n" after its marker.
 GUARD = '''_moi3_active=false
-# HMI+ boot guard (H89 build). Two consecutive launches that do not stay up
-# for 90 s start the factory HMI once. Any guard failure keeps normal startup.
+# HMI+ boot guard (H89 build c14). Two consecutive launches that fail before the
+# HMI reports ready start the factory HMI once. Any guard failure keeps normal startup.
 _moi3_guard=%(file)s
+_moi3_hist=%(history)s
+_moi3_boot=$(cut -c1-8 /proc/sys/kernel/random/boot_id 2>/dev/null)
+_moi3_t0=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+case "$_moi3_t0" in ''|*[!0-9]*) _moi3_t0=0 ;; esac
+_moi3_log() {
+    ( if [ -f "$_moi3_hist" ] && [ "$(wc -c <"$_moi3_hist")" -gt 65536 ]; then
+          tail -n 400 "$_moi3_hist" >"$_moi3_hist.tmp" && mv "$_moi3_hist.tmp" "$_moi3_hist"
+      fi
+      echo "$(date '+%%Y-%%m-%%d %%H:%%M:%%S') up=$(cut -d' ' -f1 /proc/uptime) boot=$_moi3_boot $*" >>"$_moi3_hist"
+    ) 2>/dev/null || true
+}
+_moi3_elapsed() {
+    _moi3_now=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+    case "$_moi3_now" in ''|*[!0-9]*) _moi3_now=$_moi3_t0 ;; esac
+    echo $((_moi3_now - _moi3_t0))
+}
 _moi3_count=0
 if [ -f "$_moi3_guard" ] && [ ! -L "$_moi3_guard" ]; then
     read -r _moi3_count <"$_moi3_guard" || _moi3_count=0
     case "$_moi3_count" in ''|*[!0-9]*) _moi3_count=0 ;; esac
 fi
 _moi3_guarded=false
+_moi3_next=1
+_moi3_poll=
 if [ "$_moi3_count" -ge 2 ]; then
     _moi3_guarded=true
-    echo "[HMI+ GUARD] $_moi3_count short-lived launches; starting factory HMI once" >&2
+    echo "[HMI+ GUARD] $_moi3_count failed launches; starting factory HMI once" >&2
+    _moi3_log "launch guard=$_moi3_count decision=factory (guard)"
     (echo 0 >"$_moi3_guard") 2>/dev/null || true
     sync
 fi
 if [ "$_moi3_guarded" = false ]; then
     _moi3_next=$((_moi3_count + 1))
-    if (echo "$_moi3_next" >"$_moi3_guard") 2>/dev/null; then
+    _moi3_log "launch guard=$_moi3_count decision=hmi+"
+    _moi3_written=false
+    if (echo "$_moi3_next" >"$_moi3_guard") 2>/dev/null; then _moi3_written=true; fi
+    if [ "$_moi3_written" = false ]; then _moi3_log "guard counter not writable"; fi
+    if [ "$_moi3_written" = true ]; then
         sync
-        ( sleep 90
-          [ "$(cat "$_moi3_guard" 2>/dev/null)" = "$_moi3_next" ] && echo 0 >"$_moi3_guard"
-          sync ) </dev/null >/dev/null 2>&1 &
+        trap '[ -n "$_moi3_poll" ] && kill "$_moi3_poll" 2>/dev/null; (echo 0 >"$_moi3_guard") 2>/dev/null; _moi3_log "stopped by the system after $(_moi3_elapsed)s; guard cleared"; sync; exit 143' TERM INT HUP
+        ( _moi3_i=0
+          while [ "$_moi3_i" -lt 120 ]; do
+              sleep 3
+              _moi3_i=$((_moi3_i + 3))
+              if [ "$(systemctl is-active vw-hmi.service 2>/dev/null)" = active ]; then
+                  if [ "$(cat "$_moi3_guard" 2>/dev/null)" = "$_moi3_next" ]; then
+                      echo 0 >"$_moi3_guard"
+                      _moi3_log "ready after ${_moi3_i}s; guard cleared"
+                      sync
+                  fi
+                  exit 0
+              fi
+          done
+          if [ "$(cat "$_moi3_guard" 2>/dev/null)" = "$_moi3_next" ]; then
+              echo 0 >"$_moi3_guard"
+              _moi3_log "no ready signal after ${_moi3_i}s; guard cleared by timer"
+              sync
+          fi ) </dev/null >/dev/null 2>&1 &
+        _moi3_poll=$!
     fi
 fi
-''' % {'file': GUARD_FILE}
+''' % {'file': GUARD_FILE, 'history': LAUNCH_HISTORY}
+# Appended after the HMI+ JVM launch line: a JVM that exits by itself with an
+# error soon after launch counts as a failed launch again (the ready signal may
+# already have cleared the counter). An orderly stop never reaches this line:
+# the TERM trap exits first.
+AFTER_HMIPLUS = '''
+    _moi3_rc=$?
+    [ -n "$_moi3_poll" ] && kill "$_moi3_poll" 2>/dev/null
+    _moi3_log "HMI+ JVM exited rc=$_moi3_rc after $(_moi3_elapsed)s"
+    if [ "$_moi3_rc" -ne 0 ] && [ "$(_moi3_elapsed)" -lt 180 ]; then
+        (echo "$_moi3_next" >"$_moi3_guard") 2>/dev/null || true
+        sync
+    fi'''
+AFTER_FACTORY = '''
+    _moi3_rc=$?
+    [ -n "$_moi3_poll" ] && kill "$_moi3_poll" 2>/dev/null
+    _moi3_log "factory HMI JVM exited rc=$_moi3_rc after $(_moi3_elapsed)s"'''
+
+# Worker (runs as root on every boot from the selected release): one summary
+# per boot in BOOT_HISTORY, kept on /vw so it survives the restart that fixes a
+# bad start. Read by the USB "diagnostics" action.
+BOOT_SNAPSHOT = r'''
+
+def boot_snapshot(device, developer):
+    """H89 c14: append one line per boot to BOOT_HISTORY; never raises."""
+    def first(path, default='none'):
+        try:
+            return text(device.p(path)).strip() or default
+        except Exception:
+            return default
+    def tail(path, count):
+        try:
+            return [line for line in text(device.p(path)).splitlines() if line.strip()][-count:]
+        except Exception:
+            return []
+    try:
+        boot = first('/proc/sys/kernel/random/boot_id', '?')[:8]
+        main = 'unknown'
+        for cmdline in glob.glob(device.p('/proc/[0-9]*/cmdline')):
+            try:
+                with open(cmdline, 'rb') as stream:
+                    args = stream.read().decode('utf-8', 'replace')
+            except (IOError, OSError):
+                continue
+            if 'moi3.oncar.OnCarMain' in args and '--discover' not in args:
+                main = 'hmi+'
+                break
+            if 'de.vw.mib.MIBMain' in args:
+                main = 'factory'
+        launches = [line.split(' boot=' + boot + ' ', 1)[1] for line in tail('%(launch)s', 40)
+                    if (' boot=' + boot + ' ') in line]
+        discovery = tail('/run/moi3-extensions-session/discovery-report.txt', 2)
+        lines = ['%%s uptime=%%s boot=%%s hmi=%%s release=%%s guard=%%s developer=%%s' %% (
+                     time.strftime('%%Y-%%m-%%d %%H:%%M:%%S'), first('/proc/uptime', '?').split(' ')[0], boot, main,
+                     os.path.basename(first('/run/hmiplus/release')), first('%(guard)s'), developer)]
+        lines += ['  launcher: ' + line for line in launches[-6:]]
+        lines += ['  discovery: ' + line for line in discovery]
+        lines += ['  boot.log: ' + line for line in tail('/run/hmiplus-boot.log', 8)]
+        path = device.p('%(boot)s')
+        mkdir(os.path.dirname(path))
+        old = read(path).decode('utf-8', 'replace') if os.path.isfile(path) else ''
+        value = (old + '\n'.join(lines) + '\n')[-262144:]
+        atomic(path, value)
+    except Exception as error:
+        print('HMI+: boot snapshot failed: ' + str(error))
+''' % {'launch': LAUNCH_HISTORY, 'guard': GUARD_FILE, 'boot': BOOT_HISTORY}
 
 
 def sha(data):
@@ -161,13 +286,15 @@ def build_aa_wide(hmi, hmi_jar):
                        os.path.join(AA_WIDE_DIR, 'hook/moi3/performance/DrivingProfileHook.java'),
                        os.path.join(AA_WIDE_DIR, 'hook/moi3/performance/MenuFilter.java'),
                        os.path.join(AA_WIDE_DIR, 'hook/moi3/performance/ExtraRows.java'),
-                       os.path.join(AA_WIDE_DIR, 'hook/moi3/performance/VehicleRows.java')]))
+                       os.path.join(AA_WIDE_DIR, 'hook/moi3/performance/VehicleRows.java'),
+                       os.path.join(AA_WIDE_DIR, 'hook/moi3/performance/StartupProfile.java')]))
         run(*(['javac'] + ASM_EXPORTS + ['-d', os.path.join(work, 'patcher'),
                                         os.path.join(AA_WIDE_DIR, 'patcher/PatchFactory.java'),
                                         os.path.join(AA_WIDE_DIR, 'patcher/PatchStartup.java'),
                                         os.path.join(AA_WIDE_DIR, 'patcher/PatchBackend.java'),
                                         os.path.join(AA_WIDE_DIR, 'patcher/PatchMenu.java'),
-                                        os.path.join(AA_WIDE_DIR, 'patcher/PatchRows.java')]))
+                                        os.path.join(AA_WIDE_DIR, 'patcher/PatchRows.java'),
+                                        os.path.join(AA_WIDE_DIR, 'patcher/PatchStartupProfile.java')]))
         with zipfile.ZipFile(hmi_jar) as archive:
             with open(os.path.join(work, 'startup.orig'), 'wb') as stream:
                 stream.write(archive.read(STARTUP))
@@ -179,6 +306,7 @@ def build_aa_wide(hmi, hmi_jar):
             backend_original = archive.read(BACKEND)
             clamp_original = archive.read(CLAMP)
             menu_original = archive.read(MENU)
+            settings_original = archive.read(PROFILE_SETTINGS)
             panel_original = [archive.read(name) for name in PANEL_CLASSES]
             entries = [(info, archive.read(info.filename)) for info in archive.infolist()]
         if hook.encode() in b''.join(data for _, data in entries if _.filename.endswith('.class')):
@@ -210,24 +338,31 @@ def build_aa_wide(hmi, hmi_jar):
             menu_patched = stream.read()
         with open(os.path.join(work, 'hook', MENU_FILTER), 'rb') as stream:
             menu_filter_class = stream.read()
+        with open(os.path.join(work, 'settings.orig'), 'wb') as stream:
+            stream.write(settings_original)
+        run(*(['java'] + ASM_EXPORTS + ['-cp', os.path.join(work, 'patcher'), 'PatchStartupProfile',
+                                       os.path.join(work, 'settings.orig'), os.path.join(work, 'settings.new')]))
+        with open(os.path.join(work, 'settings.new'), 'rb') as stream:
+            settings_patched = stream.read()
         rows_args = []
         for index, data in enumerate(panel_original):
             with open(os.path.join(work, 'panel%d.orig' % index), 'wb') as stream:
                 stream.write(data)
             rows_args += [os.path.join(work, 'panel%d.orig' % index), os.path.join(work, 'panel%d.new' % index)]
         run(*(['java'] + ASM_EXPORTS + ['-cp', os.path.join(work, 'patcher'), 'PatchRows'] + rows_args))
-        replaced = {factory: patched, BACKEND: backend_patched, CLAMP: clamp_patched, MENU: menu_patched}
+        replaced = {factory: patched, BACKEND: backend_patched, CLAMP: clamp_patched, MENU: menu_patched,
+                    PROFILE_SETTINGS: settings_patched}
         for index, name in enumerate(PANEL_CLASSES):
             with open(os.path.join(work, 'panel%d.new' % index), 'rb') as stream:
                 replaced[name] = stream.read()
         extra_rows = {}
         hook_dir = os.path.join(work, 'hook', os.path.dirname(EXTRA_ROWS))
         for name in sorted(os.listdir(hook_dir)):
-            if name.split('$')[0].split('.')[0] in ('ExtraRows', 'VehicleRows'):
+            if name.split('$')[0].split('.')[0] in ('ExtraRows', 'VehicleRows', 'StartupProfile'):
                 with open(os.path.join(hook_dir, name), 'rb') as stream:
                     extra_rows[os.path.dirname(EXTRA_ROWS) + '/' + name] = stream.read()
         for name in os.listdir(hook_dir):
-            if '$' in name and name.split('$')[0] not in ('ExtraRows', 'VehicleRows'):
+            if '$' in name and name.split('$')[0] not in ('ExtraRows', 'VehicleRows', 'StartupProfile'):
                 raise SystemExit('hook inner class would not be packaged: ' + name)
         with open(os.path.join(work, 'hook', hook), 'rb') as stream:
             hook_class = stream.read()
@@ -282,8 +417,9 @@ def build_aa_wide(hmi, hmi_jar):
     edit(os.path.join(hmi, 'system/hmi/manifest.json'), manifest)
 
     def engine(value):
-        old = "self.p(HOME+'/logs/boot.log'), self.p(HOME+'/logs/result.txt')]"
-        return replace_once(value, old, old[:-1] + ", self.p('%s')]" % AA_WIDE_LOG, 'diagnostics aa-wide log')
+        old = "self.p('%s')]" % BOOT_HISTORY   # end of the diagnostics list after step 5
+        return replace_once(value, old, old[:-1] + ", self.p('%s'), self.p('%s.1'), self.p('/tmp/moi3-aa-wide.log')]"
+                            % (AA_WIDE_LOG, AA_WIDE_LOG), 'diagnostics aa-wide log')
     edit(os.path.join(hmi, 'installer/engine.py'), engine)
 
 
@@ -295,7 +431,7 @@ def main():
     hmi_jar = options[options.index('--hmi-jar') + 1] if '--hmi-jar' in options else None
     if aa_wide and not (hmi_jar and os.path.isfile(hmi_jar)):
         raise SystemExit('--aa-wide needs --hmi-jar MIBHMI-STD-H42.325.89-bin.jar')
-    RELEASE, SEQUENCE = VARIANTS['h89c13' if aa_wide else 'h89a' if cluster_enabled else 'h89b']
+    RELEASE, SEQUENCE = VARIANTS['h89c15' if aa_wide else 'h89a' if cluster_enabled else 'h89b']
     if sha_file(upstream) != UPSTREAM_SHA256:
         raise SystemExit('Unexpected upstream ZIP checksum')
     if os.path.exists(output):
@@ -345,17 +481,33 @@ def main():
     def launcher(value):
         marker = '# Discover the module folder on EVERY launch; never interpolate module names into shell code.\n'
         value = replace_once(value, marker + '_moi3_active=false\n', marker + GUARD, 'guard')
-        return replace_once(value, 'if [ ! -e @HOME@/hmi/DISABLED ] &&',
-                            'if [ "$_moi3_guarded" = false ] && [ ! -e @HOME@/hmi/DISABLED ] &&', 'guard condition')
+        value = replace_once(value, 'if [ ! -e @HOME@/hmi/DISABLED ] &&',
+                             'if [ "$_moi3_guarded" = false ] && [ ! -e @HOME@/hmi/DISABLED ] &&', 'guard condition')
+        value = replace_once(value, ' moi3.oncar.OnCarMain\nelse\n',
+                             ' moi3.oncar.OnCarMain' + AFTER_HMIPLUS + '\nelse\n', 'HMI+ exit log')
+        old = '    echo "[ONCAR DISCOVERY] No accepted modules; starting factory main" >&2\n'
+        value = replace_once(value, old, old + '    _moi3_log "factory HMI (guarded=$_moi3_guarded)"\n',
+                             'factory start log')
+        return replace_once(value, ' de.vw.mib.MIBMain\nfi\n', ' de.vw.mib.MIBMain' + AFTER_FACTORY + '\nfi\n',
+                            'factory exit log')
     edit(os.path.join(hmi, 'system/hmi/runHMI.modules.sh'), launcher)
 
-    # 5. Installer: remove the guard counter during the final uninstall phase.
+    # 5. Installer: uninstall also removes the guard counter and launch history;
+    #    the worker writes one summary per boot; diagnostics copy both histories.
     def engine(value):
         old = "        sync_directory(self.p('/vw'))\n        os.unlink(marker)\n"
-        new = ("        guard = self.p('%s')\n"
-               "        if os.path.isfile(guard) and not os.path.islink(guard):\n"
-               "            os.unlink(guard)\n" % GUARD_FILE) + old
-        return replace_once(value, old, new, 'uninstall guard cleanup')
+        new = ''.join("        guard = self.p('%s')\n"
+                      "        if os.path.isfile(guard) and not os.path.islink(guard):\n"
+                      "            os.unlink(guard)\n" % path
+                      for path in (GUARD_FILE, LAUNCH_HISTORY, AA_WIDE_LOG, AA_WIDE_LOG + '.1')) + old
+        value = replace_once(value, old, new, 'uninstall guard cleanup')
+        value = replace_once(value, '\n\ndef worker(device):\n', BOOT_SNAPSHOT + '\n\ndef worker(device):\n',
+                             'boot snapshot function')
+        old = "    device.emit('idle', 'HMI+ ready; Developer Menu '+developer+'.', message_id='developer', developer=developer)\n"
+        value = replace_once(value, old, old + '    boot_snapshot(device, developer)\n', 'boot snapshot call')
+        old = "self.p(HOME+'/logs/boot.log'), self.p(HOME+'/logs/result.txt')"
+        return replace_once(value, old, old + ", self.p('%s'), self.p('%s')" % (LAUNCH_HISTORY, BOOT_HISTORY),
+                            'diagnostics histories')
     edit(os.path.join(hmi, 'installer/engine.py'), engine)
 
     # 6. Optional aa-wide test module (variant h89c13).

@@ -9,7 +9,9 @@ import java.io.FileOutputStream;
 import java.util.Properties;
 
 /**
- * Two extra rows at the end of "Updates & information" (h89c13).
+ * Extra rows at the end of "Updates & information" (h89c13). Since h89c15 only
+ * REBOOT is listed; POSITION moved to the "Full Link (Android Auto)" section
+ * (VehicleRows.POSITION uses shift() and nextPosition() from here).
  *
  * The settings panel's calls to ToolboxSettings (kinds, owns, label, value,
  * enabled, action, information, informationText) are redirected here by the
@@ -54,10 +56,9 @@ public final class ExtraRows {
     static int[] kinds() {
         int[] base = ToolboxSettings.kinds();
         try {
-            int[] rows = new int[base.length + 2];
+            int[] rows = new int[base.length + 1];
             System.arraycopy(base, 0, rows, 0, base.length);
-            rows[base.length] = POSITION;
-            rows[base.length + 1] = REBOOT;
+            rows[base.length] = REBOOT;
             return rows;
         } catch (Throwable error) {
             return base;
@@ -148,7 +149,7 @@ public final class ExtraRows {
         return DEFAULT_SHIFT;
     }
 
-    private static void nextPosition() {
+    static void nextPosition() {
         int current = shift();
         int next = SHIFTS[0];
         for (int i = 0; i < SHIFTS.length; i++) {

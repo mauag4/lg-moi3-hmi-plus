@@ -3,8 +3,15 @@ import jdk.internal.org.objectweb.asm.ClassWriter;
 import jdk.internal.org.objectweb.asm.Opcodes;
 import jdk.internal.org.objectweb.asm.tree.AbstractInsnNode;
 import jdk.internal.org.objectweb.asm.tree.ClassNode;
+import jdk.internal.org.objectweb.asm.tree.FieldInsnNode;
+import jdk.internal.org.objectweb.asm.tree.FrameNode;
+import jdk.internal.org.objectweb.asm.tree.InsnList;
+import jdk.internal.org.objectweb.asm.tree.InsnNode;
+import jdk.internal.org.objectweb.asm.tree.JumpInsnNode;
+import jdk.internal.org.objectweb.asm.tree.LabelNode;
 import jdk.internal.org.objectweb.asm.tree.MethodInsnNode;
 import jdk.internal.org.objectweb.asm.tree.MethodNode;
+import jdk.internal.org.objectweb.asm.tree.VarInsnNode;
 
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -15,6 +22,9 @@ import java.util.Arrays;
  * information" rows) to ExtraRows and to VehicleSettings ("Vehicle preferences")
  * to VehicleRows; both have the same methods and add rows.
  * Only the owner changes; names and descriptors stay the same.
+ * h89c15: TileSettingsPanel$State.visibleOnPage(kind) starts with
+ *   int r = VehicleRows.onPage(kind, page); if (r >= 0) return r != 0;
+ * (the "Full Link (Android Auto)" page).
  *
  * Usage: PatchRows IN.class OUT.class [IN.class OUT.class ...]
  */
@@ -54,6 +64,34 @@ public final class PatchRows {
             }
             if (patched == 0) {
                 throw new IllegalStateException("No settings call in " + node.name);
+            }
+            if (node.name.equals("moi3/performance/TileSettingsPanel$State")) {
+                int pages = 0;
+                for (MethodNode method : node.methods) {
+                    if (!"visibleOnPage".equals(method.name) || !"(I)Z".equals(method.desc)) {
+                        continue;
+                    }
+                    LabelNode stock = new LabelNode();
+                    InsnList hook = new InsnList();
+                    hook.add(new VarInsnNode(Opcodes.ILOAD, 1));
+                    hook.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    hook.add(new FieldInsnNode(Opcodes.GETFIELD, node.name, "page", "I"));
+                    hook.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "moi3/performance/VehicleRows", "onPage", "(II)I", false));
+                    hook.add(new InsnNode(Opcodes.DUP));
+                    hook.add(new JumpInsnNode(Opcodes.IFLT, stock));
+                    hook.add(new InsnNode(Opcodes.IRETURN));
+                    hook.add(stock);
+                    if ((node.version & 0xFFFF) >= 50) {
+                        hook.add(new FrameNode(Opcodes.F_SAME1, 0, null, 1, new Object[]{Opcodes.INTEGER}));
+                    }
+                    hook.add(new InsnNode(Opcodes.POP));
+                    method.instructions.insert(hook);
+                    pages++;
+                }
+                if (pages != 1) {
+                    throw new IllegalStateException("visibleOnPage(int) found " + pages + " times");
+                }
+                System.out.println("Patched " + node.name + ".visibleOnPage (Full Link page)");
             }
             ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             node.accept(writer);

@@ -1,5 +1,8 @@
 package moi3.aawide;
 
+import de.vw.mib.graphics.Insets;
+import de.vw.mib.graphics.math.Transform;
+import de.vw.mib.graphics.math.Tuple3f;
 import de.vw.mib.view.internal.tree.CloneData;
 import de.vw.mib.viewmanager.internal.ViewHandler;
 import de.vw.mib.widgets.models.CanvasModel;
@@ -13,13 +16,19 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 
 /**
- * HMI+ "aa-wide" module (build c13, final) for MOI3 H42.325.89, skin OI37W SPORT.
+ * HMI+ "aa-wide" module (build c14) for MOI3 H42.325.89, skin OI37W SPORT.
  *
- * While the Android Auto main view (ANDROIDAUTO_MAIN, class Am__0) is active:
+ * While the Android Auto main view (ANDROIDAUTO_MAIN, class Am__0) is active
+ * and really on screen (c14: its view and all its parents visible; c13 only
+ * checked "activated", and a phone connected while another screen such as the
+ * climate settings was open left the bars and the App Connect tab strip parked
+ * with Android Auto not shown):
  *  - its video Canvas widget covers screen x SHIFT..1560, y=4, 696 high (y=4 and
  *    the bottom edge are the skin's own values) instead of x=216/200,
  *    1344x700/696. SHIFT is the user's "Android Auto position" setting (HMI+
@@ -27,6 +36,12 @@ import java.util.List;
  *  - the left climate bar (SEAT_CLIMATEBAR_*), menu bar (vSEATMenuBar*) and
  *    status bar (vStatusBar*, notification icon) views are moved off-screen; they come
  *    back as soon as the view is left.
+ * h89c15 "compact bar" (Full Link settings, off by default, experimental): the
+ * climate and menu bar views are not moved off-screen but drawn at COMPACT_SCALE
+ * (their transform, kept on every tick) in a COMPACT_WIDTH column on the left or
+ * right edge, centred vertically; each widget's touch area (touch insets) is
+ * moved to where it is drawn. The Android Auto canvas leaves that column free.
+ * The trees of the compacted views are logged once per session.
  * When a new Android Auto session starts, the phone is asked for a picture
  * with the screen's proportions (see the StartupHandler override):
  *  - skin full-screen size 1344x696 (measured on the car) -> (1560-SHIFT)x696,
@@ -69,6 +84,17 @@ public final class AaWide {
     static final String ENABLED_PROPERTY = "moi3.aawide.enabled";
     static final File ENABLED_FILE = new File(System.getProperty("moi3.oncar") != null
             ? "/vw/moi3-hmi-trial/aa-fullscreen.properties" : System.getProperty("moi3.aawide.enabledFile", "/tmp/aa-fullscreen.properties"));
+    static final String COMPACT_PROPERTY = "moi3.aawide.compact";
+    static final File COMPACT_FILE = new File(System.getProperty("moi3.oncar") != null
+            ? "/vw/moi3-hmi-trial/aa-compact.properties" : System.getProperty("moi3.aawide.compactFile", "/tmp/aa-compact.properties"));
+    static final String SIDE_PROPERTY = "moi3.aawide.side";
+    static final File SIDE_FILE = new File(System.getProperty("moi3.oncar") != null
+            ? "/vw/moi3-hmi-trial/aa-side.properties" : System.getProperty("moi3.aawide.sideFile", "/tmp/aa-side.properties"));
+    /** Factory bar column (x 0..200) drawn at half size. */
+    static final float COMPACT_SCALE = 0.5f;
+    static final int COMPACT_WIDTH = 100;
+    static final int COMPACT_PIVOT_Y = 350;
+    static final int DUMP_LINES = 400;
     static final int CANVAS_Y = 4;
     static final int CANVAS_HEIGHT = 696;
     static int CANVAS_X = SCREEN_X0 + DEFAULT_SHIFT;
@@ -84,9 +110,24 @@ public final class AaWide {
     static int geometryShift = DEFAULT_SHIFT;
     /** Full screen for the current Android Auto session (decided when the session starts). */
     static boolean sessionWide = enabled();
+    static boolean sessionCompact;
+    static boolean sessionRight;
+    /** Climate and menu bar view handlers (compacted instead of parked). */
+    private static final List<WeakReference<Object>> compactable = new ArrayList<WeakReference<Object>>();
+    /** Views drawn compact: root -> true. Widgets with changed touch insets -> original insets (may be null). */
+    private static final Map<Object, Boolean> compactRoots = new IdentityHashMap<Object, Boolean>();
+    private static final Map<Object, Object[]> compactInsets = new IdentityHashMap<Object, Object[]>();
+    private static boolean compactDumped;
+    private static int dumpLines;
     private static boolean stockLogged;
-    static final File LOG = new File(System.getProperty("moi3.aawide.log", "/tmp/moi3-aa-wide.log"));
+    /** c14: on the car the log lives in /data, so it survives the restart that fixes a bad state. */
+    static final File LOG = new File(System.getProperty("moi3.aawide.log",
+            System.getProperty("moi3.oncar") != null ? "/data/hmiplus-aa-wide.log" : "/tmp/moi3-aa-wide.log"));
     static final long LOG_LIMIT = 64 * 1024;
+    /** Every view handler seen, for the "views on screen" log line: {WeakReference, package, name}. */
+    private static final List<Object[]> views = new ArrayList<Object[]>();
+    private static final int VIEW_LIMIT = 2000;
+    private static String lastShown;
 
     private static WeakReference<Object> aaHandler;
     private static final List<WeakReference<Object>> bars = new ArrayList<WeakReference<Object>>();
@@ -110,6 +151,9 @@ public final class AaWide {
             return;
         }
         try {
+            if (views.size() < VIEW_LIMIT) {
+                views.add(new Object[]{new WeakReference<Object>(handler), pkg, name});
+            }
             int at = name.indexOf('@');
             String base = at >= 0 ? name.substring(0, at) : name;
             if (DESKTOP_PKG.equals(pkg) && "Am".equals(base)) {
@@ -122,6 +166,9 @@ public final class AaWide {
             } else if ((CLIMATE_PKG.equals(pkg) && base.startsWith("Sc")) || (MENU_PKG.equals(pkg) && MENU_VIEWS.contains(base))
                     || (STATUS_PKG.equals(pkg) && STATUS_VIEWS.contains(base))) {
                 bars.add(new WeakReference<Object>(handler));
+                if (!STATUS_PKG.equals(pkg)) {
+                    compactable.add(new WeakReference<Object>(handler));
+                }
                 log("observed bar view handler " + name);
             }
         } catch (Throwable error) {
@@ -145,7 +192,10 @@ public final class AaWide {
                     return height;
                 }
                 if (width == STREAM_SIZES[0][0] && height == STREAM_SIZES[0][1]) {
-                    useShift(shift());
+                    sessionCompact = compact();
+                    sessionRight = right();
+                    compactDumped = false;
+                    useGeometry(shift(), sessionCompact, sessionRight);
                 }
                 for (int[] size : STREAM_SIZES) {
                     if (width == size[0] && height == size[1]) {
@@ -187,6 +237,16 @@ public final class AaWide {
         return !"false".equals(String.valueOf(setting(ENABLED_PROPERTY, ENABLED_FILE, "enabled")).trim());
     }
 
+    /** Compact bar (Full Link settings): off unless switched on. */
+    static boolean compact() {
+        return "true".equals(String.valueOf(setting(COMPACT_PROPERTY, COMPACT_FILE, "enabled")).trim());
+    }
+
+    /** Compact bar side: left unless "right". */
+    static boolean right() {
+        return "right".equals(String.valueOf(setting(SIDE_PROPERTY, SIDE_FILE, "side")).trim());
+    }
+
     /** The user's position setting (ExtraRows), else the default. */
     static int shift() {
         String value = setting(SHIFT_PROPERTY, SHIFT_FILE, "shift");
@@ -205,25 +265,48 @@ public final class AaWide {
 
     /** Canvas geometry for a position setting: screen x shift..1560. */
     static void useShift(int shift) {
+        useGeometry(shift, false, false);
+    }
+
+    /** Canvas {x, width} on the screen for a position setting and compact bar choice. */
+    static int[] geometry(int shift, boolean compact, boolean right) {
+        if (!compact) {
+            return new int[]{SCREEN_X0 + shift, SCREEN_WIDTH - shift};
+        }
+        if (right) {
+            return new int[]{SCREEN_X0 + shift, SCREEN_WIDTH - COMPACT_WIDTH - shift};
+        }
+        return new int[]{SCREEN_X0 + COMPACT_WIDTH, SCREEN_WIDTH - COMPACT_WIDTH};
+    }
+
+    /** Canvas geometry: screen x shift..1560, or the part next to the compact bar. */
+    static void useGeometry(int shift, boolean compact, boolean right) {
         if (shift != geometryShift) {
             log("Android Auto position: picture moved " + shift + " px right (was " + geometryShift + ")");
         }
         geometryShift = shift;
-        CANVAS_X = SCREEN_X0 + shift;
-        CANVAS_WIDTH = SCREEN_WIDTH - shift;
+        int[] geometry = geometry(shift, compact, right);
+        if (compact) {
+            log("compact bar on the " + (right ? "right" : "left") + ": canvas x=" + geometry[0] + " width=" + geometry[1]);
+        }
+        CANVAS_X = geometry[0];
+        CANVAS_WIDTH = geometry[1];
         WIDE = new int[]{CANVAS_HEIGHT, CANVAS_WIDTH, CANVAS_X, CANVAS_Y};
         STREAM_SIZES[0][2] = CANVAS_WIDTH;
     }
 
     private static boolean knownGeometry(int[][] sources) {
         for (int shift : SHIFTS) {
-            int[] geometry = {CANVAS_HEIGHT, SCREEN_WIDTH - shift, SCREEN_X0 + shift, CANVAS_Y};
-            boolean match = true;
-            for (int i = 0; i < sources.length; i++) {
-                match &= allEqual(sources[i], geometry[i]);
-            }
-            if (match) {
-                return true;
+            for (int mode = 0; mode < 3; mode++) {
+                int[] canvas = geometry(shift, mode > 0, mode == 2);
+                int[] geometry = {CANVAS_HEIGHT, canvas[1], canvas[0], CANVAS_Y};
+                boolean match = true;
+                for (int i = 0; i < sources.length; i++) {
+                    match &= allEqual(sources[i], geometry[i]);
+                }
+                if (match) {
+                    return true;
+                }
             }
         }
         return false;
@@ -248,7 +331,7 @@ public final class AaWide {
         try {
             if (!started) {
                 started = true;
-                log("aa-wide c13 started (Android Auto position " + shift() + " px)");
+                log("aa-wide c15 started (Android Auto position " + shift() + " px)");
             }
             step();
         } catch (Throwable error) {
@@ -273,6 +356,7 @@ public final class AaWide {
                 log("AA view " + (active ? "activated" : "left") + " (full screen off)");
                 wasActive = active;
             }
+            restoreCompact();
             updateBars(false);
             return;
         }
@@ -287,12 +371,288 @@ public final class AaWide {
             log("AA view " + (active ? "activated" : "left"));
             wasActive = active;
         }
-        boolean widened = active && controller != null && controller == patchedController;
+        boolean shown = active && shown(handler);
+        boolean widened = shown && controller != null && controller == patchedController;
         if (widened) {
             applyCanvas(controller);
         }
-        // The bars are only hidden while the video really covers the screen.
+        // The bars are only hidden (or compacted) while the video really covers the screen.
+        boolean compactNow = widened && sessionCompact;
+        if (!compactNow) {
+            restoreCompact();
+        }
         updateBars(widened);
+        if (compactNow) {
+            compactBars();
+        }
+    }
+
+    private static boolean isCompactable(Object handler) {
+        for (WeakReference<Object> ref : compactable) {
+            if (ref.get() == handler) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Draws the climate and menu bar views compact (see class comment); called on every tick while shown. */
+    private static void compactBars() {
+        for (Iterator<WeakReference<Object>> it = compactable.iterator(); it.hasNext();) {
+            Object bar = it.next().get();
+            if (bar == null) {
+                it.remove();
+                continue;
+            }
+            try {
+                String state = lifeCycle(bar);
+                if ("DESTROYED".equals(state)) {
+                    it.remove();
+                    continue;
+                }
+                if ("CTOR".equals(state) || !(bar instanceof ViewHandler)) {
+                    continue;
+                }
+                ViewModel view = ((ViewHandler) bar).getView();
+                if (view == null) {
+                    continue;
+                }
+                compact(view, ((ViewHandler) bar).getName());
+            } catch (Throwable error) {
+                it.remove();
+                log("compact bar view dropped after error: " + error);
+            }
+        }
+        if (!compactDumped) {
+            compactDumped = true;
+            dumpLines = 0;
+            for (WeakReference<Object> ref : compactable) {
+                Object bar = ref.get();
+                if (bar instanceof ViewHandler && !"DESTROYED".equals(lifeCycle(bar)) && !"CTOR".equals(lifeCycle(bar))) {
+                    try {
+                        dump(((ViewHandler) bar).getView(), ((ViewHandler) bar).getName(), 0, 0, 0);
+                    } catch (Throwable error) {
+                        log("dump failed: " + error);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Screen x where a factory x (0..200 column) is drawn. */
+    static float drawnX(float x) {
+        return (sessionRight ? SCREEN_WIDTH - COMPACT_WIDTH : 0) + COMPACT_SCALE * x;
+    }
+
+    static float drawnY(float y) {
+        return COMPACT_PIVOT_Y + COMPACT_SCALE * (y - COMPACT_PIVOT_Y);
+    }
+
+    private static void compact(ViewModel view, String name) throws Exception {
+        int absX = view.getAbsX();
+        int absY = view.getAbsY();
+        int parentX = absX - view.get_x();
+        int parentY = absY - view.get_y();
+        Transform local = view.getLocalTransform();
+        if (local != null) {
+            float tx = drawnX(absX) - parentX;
+            float ty = drawnY(absY) - parentY;
+            Tuple3f scale = local.getScale();
+            Tuple3f move = local.getTranslation();
+            if (scale == null || move == null || Math.abs(scale.x - COMPACT_SCALE) > 0.001f
+                    || Math.abs(scale.y - COMPACT_SCALE) > 0.001f || Math.abs(move.x - tx) > 0.5f || Math.abs(move.y - ty) > 0.5f) {
+                float z = move == null ? 0f : move.z;
+                local.setScale(COMPACT_SCALE, COMPACT_SCALE, 1f);
+                local.setTranslation(tx, ty, z);
+                invalidateTransform(view, "invalidateGlobalTransform");
+                view.repaint();
+                if (compactRoots.put(view, Boolean.TRUE) == null) {
+                    log("compact: " + name + " drawn at " + (int) drawnX(absX) + "," + (int) drawnY(absY) + " scale "
+                            + COMPACT_SCALE + " (" + view.get_width() + "x" + view.get_height() + " at " + absX + "," + absY + ")");
+                }
+            }
+        }
+        touch(view, absX, absY, 0);
+    }
+
+    /** Moves the touch area of a widget and its children to where they are drawn. */
+    private static void touch(WidgetModel widget, int absX, int absY, int depth) {
+        if (widget == null || depth > 12) {
+            return;
+        }
+        Object[] original = compactInsets.get(widget);
+        if (original == null) {
+            Insets current = widget.get_touchInsets();
+            original = new Object[]{current == null ? null : current.clone()};
+            compactInsets.put(widget, original);
+        }
+        Insets base = (Insets) original[0];
+        int oTop = base == null ? 0 : base.top, oLeft = base == null ? 0 : base.left;
+        int oBottom = base == null ? 0 : base.bottom, oRight = base == null ? 0 : base.right;
+        int w = widget.get_width(), h = widget.get_height();
+        Insets wanted = new Insets();
+        wanted.left = Math.round(drawnX(absX + oLeft) - absX);
+        wanted.right = Math.round(absX + w - drawnX(absX + w - oRight));
+        wanted.top = Math.round(drawnY(absY + oTop) - absY);
+        wanted.bottom = Math.round(absY + h - drawnY(absY + h - oBottom));
+        Insets now = widget.get_touchInsets();
+        if (now == null || now.left != wanted.left || now.right != wanted.right || now.top != wanted.top
+                || now.bottom != wanted.bottom) {
+            widget.set_touchInsets(wanted);
+        }
+        if (widget instanceof ContainerModel) {
+            WidgetModel[] children = ((ContainerModel) widget).getChildren();
+            if (children != null) {
+                for (WidgetModel child : children) {
+                    if (child != null) {
+                        touch(child, absX + child.get_x(), absY + child.get_y(), depth + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Factory transforms and touch areas back (next paint recomputes the stock transform). */
+    private static void restoreCompact() {
+        if (compactRoots.isEmpty() && compactInsets.isEmpty()) {
+            return;
+        }
+        int views = 0;
+        for (Object root : compactRoots.keySet()) {
+            try {
+                Transform local = ((WidgetModel) root).getLocalTransform();
+                if (local != null) {
+                    local.setScale(1f, 1f, 1f);
+                }
+                invalidateTransform(root, "invalidateLocalTransform");
+                invalidateTransform(root, "invalidateGlobalTransform");
+                ((WidgetModel) root).repaint();
+                views++;
+            } catch (Throwable error) {
+                log("compact restore skipped: " + error);
+            }
+        }
+        int widgets = 0;
+        for (Map.Entry<Object, Object[]> entry : compactInsets.entrySet()) {
+            try {
+                ((WidgetModel) entry.getKey()).set_touchInsets((Insets) entry.getValue()[0]);
+                widgets++;
+            } catch (Throwable error) {
+                // Widget gone.
+            }
+        }
+        log("compact bar restored (" + views + " views, " + widgets + " touch areas)");
+        compactRoots.clear();
+        compactInsets.clear();
+    }
+
+    /** Calls a protected AbstractWidget/Container transform invalidation method. */
+    private static void invalidateTransform(Object widget, String method) throws Exception {
+        for (Class<?> type = widget.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                java.lang.reflect.Method m = type.getDeclaredMethod(method);
+                m.setAccessible(true);
+                m.invoke(widget);
+                return;
+            } catch (NoSuchMethodException next) {
+                // Try the superclass.
+            }
+        }
+        ((WidgetModel) widget).invalidate();
+    }
+
+    /** One log line per widget: geometry for the next compact layout. */
+    private static void dump(WidgetModel widget, String name, int absX, int absY, int depth) {
+        if (widget == null || dumpLines >= DUMP_LINES || depth > 10) {
+            return;
+        }
+        if (depth == 0) {
+            absX = widget.getAbsX();
+            absY = widget.getAbsY();
+            log("compact dump " + name);
+        }
+        StringBuilder line = new StringBuilder("  ");
+        for (int i = 0; i < depth; i++) {
+            line.append("  ");
+        }
+        String type = widget.getClass().getName();
+        line.append(type.substring(type.lastIndexOf('.') + 1)).append(" '").append(widget.get_name()).append("' ")
+                .append(absX).append(',').append(absY).append(' ').append(widget.get_width()).append('x')
+                .append(widget.get_height()).append(widget.is_visible() ? "" : " hidden");
+        log(line.toString());
+        dumpLines++;
+        if (widget instanceof ContainerModel) {
+            WidgetModel[] children = ((ContainerModel) widget).getChildren();
+            if (children != null) {
+                for (WidgetModel child : children) {
+                    if (child != null) {
+                        dump(child, null, absX + child.get_x(), absY + child.get_y(), depth + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * True only while the Android Auto view itself and all its parents are
+     * visible. A handler that is not a ViewHandler, or any error, counts as not
+     * shown: the bars then stay where the factory put them. Each change is
+     * logged with the views that are activated at that moment.
+     */
+    static boolean shown(Object handler) {
+        boolean shown = false;
+        String detail;
+        try {
+            ViewModel view = handler instanceof ViewHandler ? ((ViewHandler) handler).getView() : null;
+            if (view == null) {
+                detail = "no view";
+            } else {
+                boolean visible = view.is_visible();
+                boolean parents = view.areParentsVisible();
+                shown = visible && parents;
+                detail = "visible=" + visible + " parents=" + parents + " alpha=" + view.getAbsAlpha();
+            }
+        } catch (Throwable error) {
+            detail = "error " + error;
+        }
+        String state = shown + " " + detail;
+        if (!state.equals(lastShown)) {
+            lastShown = state;
+            log("AA view " + (shown ? "on screen" : "activated but not on screen") + " (" + detail + "); activated views: "
+                    + activatedViews());
+        }
+        return shown;
+    }
+
+    /** Short list of the activated view handlers (diagnostics only). */
+    static String activatedViews() {
+        StringBuilder text = new StringBuilder();
+        for (Iterator<Object[]> it = views.iterator(); it.hasNext();) {
+            Object[] entry = it.next();
+            Object view = ((WeakReference<?>) entry[0]).get();
+            if (view == null) {
+                it.remove();
+                continue;
+            }
+            if ("ACTIVATED".equals(lifeCycle(view))) {
+                text.append(text.length() == 0 ? "" : ", ").append(app(String.valueOf(entry[1]))).append('/').append(entry[2]);
+                if (text.length() > 1500) {
+                    return text.append(", ...").toString();
+                }
+            }
+        }
+        return text.length() == 0 ? "none" : text.toString();
+    }
+
+    /** "generated.de.vw.mib.appui.seatclimatebar.internal.view" -> "seatclimatebar". */
+    static String app(String pkg) {
+        int start = pkg.indexOf(".appui.");
+        if (start < 0) {
+            return pkg;
+        }
+        start += 7;
+        int end = pkg.indexOf('.', start);
+        return end < 0 ? pkg.substring(start) : pkg.substring(start, end);
     }
 
     /** Puts the factory values back into data sources this module had changed. */
@@ -347,6 +707,7 @@ public final class AaWide {
             log("unexpected skin values " + found + "; module stays inactive");
             disabled = true;
             restoreBars();
+            restoreCompact();
             return;
         }
         for (int i = 0; i < SOURCES.length; i++) {
@@ -400,6 +761,9 @@ public final class AaWide {
                 }
                 if ("CTOR".equals(state)) {
                     continue;   // not created yet: no view to move
+                }
+                if (sessionCompact && isCompactable(bar)) {
+                    continue;   // drawn compact instead (compactBars)
                 }
                 park(((ViewHandler) bar).getView(), ((ViewHandler) bar).getName());
             } catch (Throwable error) {
@@ -507,6 +871,7 @@ public final class AaWide {
             disabled = true;
             try {
                 restoreBars();
+                restoreCompact();
             } catch (Throwable ignored) {
                 // Nothing else to do.
             }
@@ -550,9 +915,14 @@ public final class AaWide {
         System.out.println("[AA WIDE] " + message);
         FileOutputStream out = null;
         try {
-            boolean append = !LOG.exists() || LOG.length() < LOG_LIMIT;
-            out = new FileOutputStream(LOG, append);
-            out.write((System.currentTimeMillis() + " " + message + "\n").getBytes("UTF-8"));
+            if (LOG.exists() && LOG.length() >= LOG_LIMIT) {
+                File old = new File(LOG.getPath() + ".1");
+                old.delete();
+                LOG.renameTo(old);
+            }
+            out = new FileOutputStream(LOG, true);
+            out.write((new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date()) + " "
+                    + message + "\n").getBytes("UTF-8"));
         } catch (Throwable ignored) {
             // Logging must never affect the HMI.
         } finally {
