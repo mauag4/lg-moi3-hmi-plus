@@ -36,16 +36,18 @@ fi
 step "JVM tests"
 tile=$pkg/system/hmi/modules/tile-runtime.jar
 module=$pkg/system/hmi/modules/aa-wide.jar
+i18n=$pkg/system/hmi/modules/hmi-i18n.jar
 classes=$work/test-classes
 mkdir -p "$classes"
 t=$here/aa-wide/test
-javac -nowarn -d "$classes" -cp "$jar:$tile" \
+javac -nowarn -d "$classes" -cp "$jar:$tile:$i18n" \
     "$t/BackendPatchTest.java" "$t/ExtraRowsTest.java" "$t/MenuPatchTest.java" \
     "$t/ProfileRestoreTest.java" "$t/StartupProfileTest.java" || fail "compile JVM tests"
 run() {
     name=$1
     shift
-    java -Xverify:all "$@" -cp "$classes:$tile:$jar" "$name" || fail "$name"
+    echo "--- $name"
+    java -Xverify:all "$@" -cp "$classes:$tile:$i18n:$jar" "$name" || fail "$name"
 }
 run BackendPatchTest
 run ExtraRowsTest -Dmoi3.aawide.shiftFile="$work/aa-position.properties" \
@@ -57,11 +59,14 @@ run StartupProfileTest -Dmoi3.startupProfileFile="$work/startup-profile-test.pro
 
 aaclasses=$work/aawide-test-classes
 mkdir -p "$aaclasses"
-if javac -nowarn -d "$aaclasses" -cp "$t/generated:$module:$jar" \
+if javac -nowarn -d "$aaclasses" -cp "$t/generated:$module:$tile:$i18n:$jar" \
         "$t/generated/de/vw/mib/appui/smartphoneintegration/internal/view/Am__0.java" "$t/AaWideTest.java" \
         "$t/moi3/aawide/ProfileProbeTest.java"; then
-    java -Xverify:all -cp "$aaclasses:$module:$jar" AaWideTest || fail AaWideTest
-    java -Xverify:all -cp "$aaclasses:$module:$jar" moi3.aawide.ProfileProbeTest || fail ProfileProbeTest
+    echo "--- AaWideTest"
+    java -Xverify:all -Dmoi3.aawide.log="$work/aa-wide-test.log" -cp "$aaclasses:$module:$tile:$i18n:$jar" AaWideTest || fail AaWideTest
+    echo "--- ProfileProbeTest"
+    java -Xverify:all -Dmoi3.aawide.log="$work/profile-probe-test.log" -cp "$aaclasses:$module:$tile:$i18n:$jar" moi3.aawide.ProfileProbeTest \
+        || fail ProfileProbeTest
 else
     fail "compile AaWideTest/ProfileProbeTest"
 fi
