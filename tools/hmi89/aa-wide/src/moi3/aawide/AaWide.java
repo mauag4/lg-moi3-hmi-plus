@@ -17,9 +17,13 @@ import java.util.Iterator;
 import java.util.List;
 
 /**
- * HMI+ "aa-wide" module (build c13, final) for MOI3 H42.325.89, skin OI37W SPORT.
+ * HMI+ "aa-wide" module (build c14) for MOI3 H42.325.89, skin OI37W SPORT.
  *
- * While the Android Auto main view (ANDROIDAUTO_MAIN, class Am__0) is active:
+ * While the Android Auto main view (ANDROIDAUTO_MAIN, class Am__0) is active
+ * and really on screen (c14: its view and all its parents visible; c13 only
+ * checked "activated", and a phone connected while another screen such as the
+ * climate settings was open left the bars and the App Connect tab strip parked
+ * with Android Auto not shown):
  *  - its video Canvas widget covers screen x SHIFT..1560, y=4, 696 high (y=4 and
  *    the bottom edge are the skin's own values) instead of x=216/200,
  *    1344x700/696. SHIFT is the user's "Android Auto position" setting (HMI+
@@ -85,8 +89,14 @@ public final class AaWide {
     /** Full screen for the current Android Auto session (decided when the session starts). */
     static boolean sessionWide = enabled();
     private static boolean stockLogged;
-    static final File LOG = new File(System.getProperty("moi3.aawide.log", "/tmp/moi3-aa-wide.log"));
+    /** c14: on the car the log lives in /data, so it survives the restart that fixes a bad state. */
+    static final File LOG = new File(System.getProperty("moi3.aawide.log",
+            System.getProperty("moi3.oncar") != null ? "/data/hmiplus-aa-wide.log" : "/tmp/moi3-aa-wide.log"));
     static final long LOG_LIMIT = 64 * 1024;
+    /** Every view handler seen, for the "views on screen" log line: {WeakReference, package, name}. */
+    private static final List<Object[]> views = new ArrayList<Object[]>();
+    private static final int VIEW_LIMIT = 2000;
+    private static String lastShown;
 
     private static WeakReference<Object> aaHandler;
     private static final List<WeakReference<Object>> bars = new ArrayList<WeakReference<Object>>();
@@ -110,6 +120,9 @@ public final class AaWide {
             return;
         }
         try {
+            if (views.size() < VIEW_LIMIT) {
+                views.add(new Object[]{new WeakReference<Object>(handler), pkg, name});
+            }
             int at = name.indexOf('@');
             String base = at >= 0 ? name.substring(0, at) : name;
             if (DESKTOP_PKG.equals(pkg) && "Am".equals(base)) {
@@ -248,7 +261,7 @@ public final class AaWide {
         try {
             if (!started) {
                 started = true;
-                log("aa-wide c13 started (Android Auto position " + shift() + " px)");
+                log("aa-wide c14 started (Android Auto position " + shift() + " px)");
             }
             step();
         } catch (Throwable error) {
@@ -287,12 +300,75 @@ public final class AaWide {
             log("AA view " + (active ? "activated" : "left"));
             wasActive = active;
         }
-        boolean widened = active && controller != null && controller == patchedController;
+        boolean shown = active && shown(handler);
+        boolean widened = shown && controller != null && controller == patchedController;
         if (widened) {
             applyCanvas(controller);
         }
         // The bars are only hidden while the video really covers the screen.
         updateBars(widened);
+    }
+
+    /**
+     * True only while the Android Auto view itself and all its parents are
+     * visible. A handler that is not a ViewHandler, or any error, counts as not
+     * shown: the bars then stay where the factory put them. Each change is
+     * logged with the views that are activated at that moment.
+     */
+    static boolean shown(Object handler) {
+        boolean shown = false;
+        String detail;
+        try {
+            ViewModel view = handler instanceof ViewHandler ? ((ViewHandler) handler).getView() : null;
+            if (view == null) {
+                detail = "no view";
+            } else {
+                boolean visible = view.is_visible();
+                boolean parents = view.areParentsVisible();
+                shown = visible && parents;
+                detail = "visible=" + visible + " parents=" + parents + " alpha=" + view.getAbsAlpha();
+            }
+        } catch (Throwable error) {
+            detail = "error " + error;
+        }
+        String state = shown + " " + detail;
+        if (!state.equals(lastShown)) {
+            lastShown = state;
+            log("AA view " + (shown ? "on screen" : "activated but not on screen") + " (" + detail + "); activated views: "
+                    + activatedViews());
+        }
+        return shown;
+    }
+
+    /** Short list of the activated view handlers (diagnostics only). */
+    static String activatedViews() {
+        StringBuilder text = new StringBuilder();
+        for (Iterator<Object[]> it = views.iterator(); it.hasNext();) {
+            Object[] entry = it.next();
+            Object view = ((WeakReference<?>) entry[0]).get();
+            if (view == null) {
+                it.remove();
+                continue;
+            }
+            if ("ACTIVATED".equals(lifeCycle(view))) {
+                text.append(text.length() == 0 ? "" : ", ").append(app(String.valueOf(entry[1]))).append('/').append(entry[2]);
+                if (text.length() > 1500) {
+                    return text.append(", ...").toString();
+                }
+            }
+        }
+        return text.length() == 0 ? "none" : text.toString();
+    }
+
+    /** "generated.de.vw.mib.appui.seatclimatebar.internal.view" -> "seatclimatebar". */
+    static String app(String pkg) {
+        int start = pkg.indexOf(".appui.");
+        if (start < 0) {
+            return pkg;
+        }
+        start += 7;
+        int end = pkg.indexOf('.', start);
+        return end < 0 ? pkg.substring(start) : pkg.substring(start, end);
     }
 
     /** Puts the factory values back into data sources this module had changed. */
@@ -550,9 +626,14 @@ public final class AaWide {
         System.out.println("[AA WIDE] " + message);
         FileOutputStream out = null;
         try {
-            boolean append = !LOG.exists() || LOG.length() < LOG_LIMIT;
-            out = new FileOutputStream(LOG, append);
-            out.write((System.currentTimeMillis() + " " + message + "\n").getBytes("UTF-8"));
+            if (LOG.exists() && LOG.length() >= LOG_LIMIT) {
+                File old = new File(LOG.getPath() + ".1");
+                old.delete();
+                LOG.renameTo(old);
+            }
+            out = new FileOutputStream(LOG, true);
+            out.write((new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date()) + " "
+                    + message + "\n").getBytes("UTF-8"));
         } catch (Throwable ignored) {
             // Logging must never affect the HMI.
         } finally {

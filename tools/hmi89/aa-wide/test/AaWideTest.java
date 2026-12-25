@@ -24,10 +24,10 @@ public class AaWideTest {
         if (!ok) failures++;
     }
 
-    /** Fake raw AA view handler with the two fields the module reads. */
-    public static class FakeHandler {
+    /** Fake AA view handler: the two fields the module reads, and its view (c14 visibility check). */
+    public static class FakeHandler extends FakeBar {
         Object viewNodeController;
-        LifeCycle lifeCycle = LifeCycle.INITIALIZED;
+        FakeHandler(ViewModel view) { super("ANDROIDAUTO_MAIN", view); }
     }
 
     /** Fake raw bar view handler: getView() throws once destroyed, like the real HMI. */
@@ -55,6 +55,8 @@ public class AaWideTest {
                 String n = m.getName();
                 if (n.startsWith("set_")) { state.put(n.substring(4), args[0]); return null; }
                 if (n.equals("getChildren")) return state.get("children");
+                if (n.equals("areParentsVisible")) return !Boolean.FALSE.equals(state.get("parentsVisible"));
+                if (n.equals("getAbsAlpha")) return Integer.valueOf(255);
                 if (n.startsWith("get_")) return state.get(n.substring(4));
                 if (n.startsWith("is_")) return state.get(n.substring(3));
                 if (n.equals("hashCode")) return System.identityHashCode(proxy);
@@ -91,7 +93,8 @@ public class AaWideTest {
         WidgetModel background = widget(ViewModel.class, other);
         Am__0 controller = new Am__0();
         controller.cloneMaster = new CloneData(new WidgetModel[]{background, background, canvas});
-        FakeHandler aa = new FakeHandler();
+        Map<String, Object> aaView = visible();
+        FakeHandler aa = new FakeHandler(widget(ViewModel.class, aaView));
         aa.viewNodeController = controller;
 
         Map<String, Object> climate = visible(), notReady = visible(), menu = visible(), popup = visible();
@@ -147,6 +150,23 @@ public class AaWideTest {
         check(home(tab) && Boolean.TRUE.equals(tab.get("visible")), "other bars untouched");
         check(Integer.valueOf(-4000).equals(desktopTabbar.get("x")), "App Connect desktop tab bar strip parked");
         check(home(desktop), "App Connect desktop view itself untouched");
+
+        System.out.println("== phone connected while another screen is open: AA activated but not on screen (c13 car bug)");
+        aa.lifeCycle = LifeCycle.INITIALIZED;
+        AaWide.tick();
+        aaView.put("parentsVisible", Boolean.FALSE);
+        aa.lifeCycle = LifeCycle.ACTIVATED;
+        AaWide.tick();
+        check(home(climate) && home(menu) && home(status), "bars stay while AA is hidden behind another screen");
+        check(Integer.valueOf(-185).equals(desktopTabbar.get("x")), "App Connect tab strip stays usable");
+        aaView.put("parentsVisible", Boolean.TRUE);
+        aaView.put("visible", Boolean.FALSE);
+        AaWide.tick();
+        check(home(climate) && Integer.valueOf(-185).equals(desktopTabbar.get("x")), "AA view itself invisible: bars stay");
+        aaView.put("visible", Boolean.TRUE);
+        AaWide.tick();
+        check(parked(climate) && parked(menu) && Integer.valueOf(-4000).equals(desktopTabbar.get("x")),
+                "AA brought on screen: bars parked");
 
         System.out.println("== AA view left (car switched off: factory hid the menu bar for the clock screen)");
         menu.put("visible", Boolean.FALSE);

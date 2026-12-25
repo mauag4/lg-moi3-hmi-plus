@@ -66,10 +66,11 @@ VARIANTS = {
     'h89c11': ('20261205-usb19-h89c11', 2026120562),  # 1560 wide AA, restart + wallpaper rows, diagnostics removed (tested on car)
     'h89c12': ('20261205-usb19-h89c12', 2026120563),  # AA position setting (default 12 px), restart row, skin probe (tested on car)
     'h89c13': ('20261205-usb19-h89c13', 2026120564),  # clean build: AA position default 8 px, no skin probe, full screen switch
-    'h89c14': ('20261225-usb19-h89c14', 2026122565),  # c13 + boot guard cleared on HMI ready / orderly stop, boot history logs
+    'h89c14': ('20261225-usb19-h89c14', 2026122565),  # c13 + boot guard cleared on HMI ready / orderly stop, boot history logs,
+                                                      # start profile, bars hidden only while AA is on screen
 }
 AA_WIDE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'aa-wide')
-AA_WIDE_LOG = '/tmp/moi3-aa-wide.log'
+AA_WIDE_LOG = '/data/hmiplus-aa-wide.log'   # c14: persistent (was /tmp/moi3-aa-wide.log)
 BACKEND = 'moi3/performance/DrivingProfileBackend.class'
 CLAMP = 'moi3/performance/DrivingProfileBackend$2.class'
 PROFILE_HOOK = 'moi3/performance/DrivingProfileHook.class'
@@ -414,8 +415,9 @@ def build_aa_wide(hmi, hmi_jar):
     edit(os.path.join(hmi, 'system/hmi/manifest.json'), manifest)
 
     def engine(value):
-        old = "self.p(HOME+'/logs/boot.log'), self.p(HOME+'/logs/result.txt')]"
-        return replace_once(value, old, old[:-1] + ", self.p('%s')]" % AA_WIDE_LOG, 'diagnostics aa-wide log')
+        old = "self.p('%s')]" % BOOT_HISTORY   # end of the diagnostics list after step 5
+        return replace_once(value, old, old[:-1] + ", self.p('%s'), self.p('%s.1'), self.p('/tmp/moi3-aa-wide.log')]"
+                            % (AA_WIDE_LOG, AA_WIDE_LOG), 'diagnostics aa-wide log')
     edit(os.path.join(hmi, 'installer/engine.py'), engine)
 
 
@@ -494,7 +496,8 @@ def main():
         old = "        sync_directory(self.p('/vw'))\n        os.unlink(marker)\n"
         new = ''.join("        guard = self.p('%s')\n"
                       "        if os.path.isfile(guard) and not os.path.islink(guard):\n"
-                      "            os.unlink(guard)\n" % path for path in (GUARD_FILE, LAUNCH_HISTORY)) + old
+                      "            os.unlink(guard)\n" % path
+                      for path in (GUARD_FILE, LAUNCH_HISTORY, AA_WIDE_LOG, AA_WIDE_LOG + '.1')) + old
         value = replace_once(value, old, new, 'uninstall guard cleanup')
         value = replace_once(value, '\n\ndef worker(device):\n', BOOT_SNAPSHOT + '\n\ndef worker(device):\n',
                              'boot snapshot function')

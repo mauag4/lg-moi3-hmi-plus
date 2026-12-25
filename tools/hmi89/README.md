@@ -99,6 +99,14 @@ on the patched one.
   numbers (3 = dynamic shown as Sport, 6 = race/sport shown as CUPRA); check
   them on the car.
 
+- Android Auto connected while another screen is open (climate settings, for
+  example): c13 parked the bars and the App Connect tab strip as soon as the
+  Android Auto view was "activated", even when it was not on screen, so the
+  icons disappeared until the phone was unplugged. aa-wide now hides them only
+  while the Android Auto view and all its parents are visible. Each change is
+  logged with the list of activated views to `/data/hmiplus-aa-wide.log`
+  (persistent, two files of 64 KB), which USB `diagnostics` copies.
+
 `run_tests.sh HMI_JAR HMIPROBE_OUT NAVPROBE_OUT WORK [OLD_PACKAGE]` builds the
 package and runs the installer and JVM tests in one go.
 
