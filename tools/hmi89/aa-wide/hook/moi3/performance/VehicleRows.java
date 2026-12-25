@@ -38,6 +38,7 @@ public final class VehicleRows {
     static final int[] FULL_LINK = {FULL_SCREEN, COMPACT, SIDE, POSITION};
     /** Settings page of main menu entry 500 (HmiPlusSettings.destination(500)). */
     static final int FULL_LINK_PAGE = 2;
+    static final int VEHICLE_PAGE = 7;
     /** Same properties and files as moi3.aawide.AaWide. */
     static final String ENABLED_PROPERTY = "moi3.aawide.enabled";
     static final File ENABLED_FILE = file("aa-fullscreen.properties", "moi3.aawide.enabledFile");
@@ -103,6 +104,15 @@ public final class VehicleRows {
         } catch (Throwable error) {
             return -1;
         }
+    }
+
+    /**
+     * The panel toggles vehicle rows and refreshes their values only on the
+     * Vehicle preferences page (7); the build passes the page through here at
+     * those two checks, so the Full Link page behaves the same.
+     */
+    public static int vehiclePage(int page) {
+        return page == FULL_LINK_PAGE ? VEHICLE_PAGE : page;
     }
 
     static boolean mine(int kind) {

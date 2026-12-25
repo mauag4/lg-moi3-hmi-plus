@@ -70,6 +70,7 @@ VARIANTS = {
                                                       # start profile, bars hidden only while AA is on screen
     'h89c15': ('20261225-usb19-h89c15', 2026122566),  # c14 + "Full Link (Android Auto)" settings section, experimental
                                                       # compact bar (left/right), bar widget dump in the aa-wide log
+    'h89c16': ('20261225-usb19-h89c16', 2026122567),  # c15 + Full Link rows toggle and refresh (panel page check)
 }
 AA_WIDE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'aa-wide')
 AA_WIDE_LOG = '/data/hmiplus-aa-wide.log'   # c14: persistent (was /tmp/moi3-aa-wide.log)
@@ -431,7 +432,7 @@ def main():
     hmi_jar = options[options.index('--hmi-jar') + 1] if '--hmi-jar' in options else None
     if aa_wide and not (hmi_jar and os.path.isfile(hmi_jar)):
         raise SystemExit('--aa-wide needs --hmi-jar MIBHMI-STD-H42.325.89-bin.jar')
-    RELEASE, SEQUENCE = VARIANTS['h89c15' if aa_wide else 'h89a' if cluster_enabled else 'h89b']
+    RELEASE, SEQUENCE = VARIANTS['h89c16' if aa_wide else 'h89a' if cluster_enabled else 'h89b']
     if sha_file(upstream) != UPSTREAM_SHA256:
         raise SystemExit('Unexpected upstream ZIP checksum')
     if os.path.exists(output):

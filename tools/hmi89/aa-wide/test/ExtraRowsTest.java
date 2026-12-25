@@ -189,6 +189,16 @@ public class ExtraRowsTest {
                     && Integer.valueOf(0).equals(vehicle("onPage", two, kind, 6));
         }
         check(placed, "Full Link rows only on page 2");
+        Class<?>[] page = new Class<?>[]{int.class};
+        check(Integer.valueOf(7).equals(vehicle("vehiclePage", page, 2)) && Integer.valueOf(7).equals(vehicle("vehiclePage", page, 7))
+                && Integer.valueOf(5).equals(vehicle("vehiclePage", page, 5)), "Full Link page toggles/refreshes like Vehicle preferences");
+        for (String name : new String[]{"moi3.performance.TileSettingsPanel", "moi3.performance.TileSettingsPanel$Row$1"}) {
+            java.io.InputStream in3 = ExtraRowsTest.class.getClassLoader().getResourceAsStream(name.replace('.', '/') + ".class");
+            byte[] data = new byte[200000];
+            int n = 0, r;
+            while ((r = in3.read(data, n, data.length - n)) > 0) n += r;
+            check(new String(data, 0, n, "ISO-8859-1").contains("vehiclePage"), name + " page check patched (taps work on Full Link)");
+        }
         check(Integer.valueOf(0).equals(vehicle("onPage", two, 900, 2)) && Integer.valueOf(-1).equals(vehicle("onPage", two, 600, 7))
                 && Integer.valueOf(-1).equals(vehicle("onPage", two, 609, 7)), "page 2 shows nothing else; other pages unchanged");
         for (String property : new String[]{"compact", "side"}) {

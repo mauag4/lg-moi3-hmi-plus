@@ -75,6 +75,13 @@ Two problems, both seen in car logs:
 real `DrivingProfileMemory`. It fails on the unpatched tile-runtime and passes
 on the patched one.
 
+## h89c16: Full Link switches work
+
+c15 on the car: the Full Link rows did not react to taps. The settings panel
+toggles vehicle-owned rows, and refreshes their values, only when the open
+page is Vehicle preferences (7). Those two checks now go through
+`VehicleRows.vehiclePage`, which treats the Full Link page (2) as 7.
+
 ## h89c15: Full Link (Android Auto) section, compact bar (experimental)
 
 - The HMI+ main menu gets "Full Link (Android Auto)" (the unused Display &

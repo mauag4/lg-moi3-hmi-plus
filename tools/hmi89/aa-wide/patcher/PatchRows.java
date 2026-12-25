@@ -7,6 +7,7 @@ import jdk.internal.org.objectweb.asm.tree.FieldInsnNode;
 import jdk.internal.org.objectweb.asm.tree.FrameNode;
 import jdk.internal.org.objectweb.asm.tree.InsnList;
 import jdk.internal.org.objectweb.asm.tree.InsnNode;
+import jdk.internal.org.objectweb.asm.tree.IntInsnNode;
 import jdk.internal.org.objectweb.asm.tree.JumpInsnNode;
 import jdk.internal.org.objectweb.asm.tree.LabelNode;
 import jdk.internal.org.objectweb.asm.tree.MethodInsnNode;
@@ -25,6 +26,9 @@ import java.util.Arrays;
  * h89c15: TileSettingsPanel$State.visibleOnPage(kind) starts with
  *   int r = VehicleRows.onPage(kind, page); if (r >= 0) return r != 0;
  * (the "Full Link (Android Auto)" page).
+ * h89c16: in TileSettingsPanel.tick() (value refresh) and Row$1 (tap ->
+ * toggle), "state.page == 7" reads VehicleRows.vehiclePage(state.page), so
+ * the Full Link page toggles and refreshes its rows like Vehicle preferences.
  *
  * Usage: PatchRows IN.class OUT.class [IN.class OUT.class ...]
  */
@@ -64,6 +68,26 @@ public final class PatchRows {
             }
             if (patched == 0) {
                 throw new IllegalStateException("No settings call in " + node.name);
+            }
+            if (node.name.equals("moi3/performance/TileSettingsPanel")
+                    || node.name.equals("moi3/performance/TileSettingsPanel$Row$1")) {
+                int checks = 0;
+                for (MethodNode method : node.methods) {
+                    for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                        AbstractInsnNode next = insn.getNext();
+                        if (insn.getOpcode() == Opcodes.GETFIELD && "moi3/performance/TileSettingsPanel$State".equals(((FieldInsnNode) insn).owner)
+                                && "page".equals(((FieldInsnNode) insn).name) && next != null && next.getOpcode() == Opcodes.BIPUSH
+                                && ((IntInsnNode) next).operand == 7) {
+                            method.instructions.insert(insn, new MethodInsnNode(Opcodes.INVOKESTATIC,
+                                    "moi3/performance/VehicleRows", "vehiclePage", "(I)I", false));
+                            checks++;
+                        }
+                    }
+                }
+                if (checks != 1) {
+                    throw new IllegalStateException("Vehicle page check found " + checks + " times in " + node.name);
+                }
+                System.out.println("Patched " + node.name + " (vehicle page check accepts the Full Link page)");
             }
             if (node.name.equals("moi3/performance/TileSettingsPanel$State")) {
                 int pages = 0;
