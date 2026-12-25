@@ -75,6 +75,26 @@ Two problems, both seen in car logs:
 real `DrivingProfileMemory`. It fails on the unpatched tile-runtime and passes
 on the patched one.
 
+## h89c15: Full Link (Android Auto) section, compact bar (experimental)
+
+- The HMI+ main menu gets "Full Link (Android Auto)" (the unused Display &
+  tiles entry, 500, renamed; its page shows only these rows):
+  - "Android Auto en pantalla completa" (moved from Vehicle preferences);
+  - "Barra lateral compacta (experimental)", off by default;
+  - "Barra compacta: lado izquierdo / derecho";
+  - "Posicion de la imagen" (moved from Updates & information).
+  Settings apply at the next phone connection; files in `/vw/moi3-hmi-trial/`
+  (`aa-fullscreen`, `aa-compact`, `aa-side`, `aa-position` `.properties`).
+- Compact bar: with full screen and compact bar on, the climate and menu bar
+  views are not parked; they are drawn at half size (their widget transform)
+  in a 100 px column on the chosen side, centred vertically, and every widget's
+  touch area (touch insets) is moved to where it is drawn. The Android Auto
+  picture leaves that column free (1452 or 1460 px wide). The status bar and
+  the App Connect tab strip are still hidden. The first time per session the
+  widget trees of those views are written to `/data/hmiplus-aa-wide.log` for
+  the next layout (menu button full size, drive mode button, rounded drawer).
+  Untested on the car: drawing or taps may not line up.
+
 ## h89c14: boot guard, boot history, driving profile at start
 
 - Boot guard: c9-c13 cleared the launch counter only after the HMI had run for

@@ -52,6 +52,7 @@ run() {
 run BackendPatchTest
 run ExtraRowsTest -Dmoi3.aawide.shiftFile="$work/aa-position.properties" \
     -Dmoi3.aawide.enabledFile="$work/aa-fullscreen.properties" \
+    -Dmoi3.aawide.compactFile="$work/aa-compact.properties" -Dmoi3.aawide.sideFile="$work/aa-side.properties" \
     -Dmoi3.startupProfileFile="$work/startup-profile.properties"
 run MenuPatchTest
 run ProfileRestoreTest
@@ -63,7 +64,9 @@ if javac -nowarn -d "$aaclasses" -cp "$t/generated:$module:$tile:$i18n:$jar" \
         "$t/generated/de/vw/mib/appui/smartphoneintegration/internal/view/Am__0.java" "$t/AaWideTest.java" \
         "$t/moi3/aawide/ProfileProbeTest.java"; then
     echo "--- AaWideTest"
-    java -Xverify:all -Dmoi3.aawide.log="$work/aa-wide-test.log" -cp "$aaclasses:$module:$tile:$i18n:$jar" AaWideTest || fail AaWideTest
+    rm -f "$work/aawide-test-compact.properties" "$work/aawide-test-side.properties"
+    java -Xverify:all -Dmoi3.aawide.log="$work/aa-wide-test.log" -Dmoi3.aawide.compactFile="$work/aawide-test-compact.properties" \
+        -Dmoi3.aawide.sideFile="$work/aawide-test-side.properties" -cp "$aaclasses:$module:$tile:$i18n:$jar" AaWideTest || fail AaWideTest
     echo "--- ProfileProbeTest"
     java -Xverify:all -Dmoi3.aawide.log="$work/profile-probe-test.log" -cp "$aaclasses:$module:$tile:$i18n:$jar" moi3.aawide.ProfileProbeTest \
         || fail ProfileProbeTest

@@ -69,8 +69,9 @@ public class ExtraRowsTest {
         int[] base = (int[]) toolbox("kinds", none);
         int[] kinds = (int[]) rows("kinds", none);
         System.out.println("  rows " + Arrays.toString(kinds));
-        check(kinds.length == base.length + 2 && kinds[base.length] == 408 && kinds[base.length + 1] == 409
-                && Arrays.equals(Arrays.copyOf(kinds, base.length), base), "Updates rows + AA position (408) + restart (409)");
+        check(kinds.length == base.length + 1 && kinds[base.length] == 409
+                && Arrays.equals(Arrays.copyOf(kinds, base.length), base),
+                "Updates rows + restart (409); AA position moved to Full Link (c15)");
         for (int kind : new int[]{408, 409}) {
             check(Boolean.TRUE.equals(rows("owns", one, kind)) && Boolean.TRUE.equals(rows("enabled", one, kind))
                     && Boolean.FALSE.equals(rows("information", one, kind)), kind + " owned, enabled, not information");
@@ -156,7 +157,8 @@ public class ExtraRowsTest {
         int[] vbase = (int[]) vk.invoke(null);
         int[] vrows = (int[]) vehicle("kinds", none);
         System.out.println("  rows " + Arrays.toString(vrows));
-        check(vrows.length == vbase.length + 2 && vrows[vrows.length - 1] == 608, "Vehicle rows + full screen (608) last");
+        check(vrows.length == vbase.length + 5 && Arrays.equals(Arrays.copyOfRange(vrows, vrows.length - 4, vrows.length),
+                new int[]{608, 610, 611, 612}), "panel rows + Full Link rows 608, 610, 611, 612 last");
         int startupAt = -1, statusAt = -1;
         for (int i = 0; i < vrows.length; i++) {
             if (vrows[i] == 609) startupAt = i;
@@ -176,7 +178,41 @@ public class ExtraRowsTest {
         vehicle("toggle", one, 608);
         check(Boolean.TRUE.equals(vehicle("checked", one, 608)), "toggle -> on");
         check(vehicle("label", one, 600).equals(vehicleOriginal("label", 600)) && Boolean.TRUE.equals(vehicle("owns", one, 600))
-                && Boolean.FALSE.equals(vehicle("owns", one, 610)), "other vehicle rows delegated");
+                && Boolean.FALSE.equals(vehicle("owns", one, 613)), "other vehicle rows delegated");
+
+        System.out.println("== Full Link (Android Auto) page");
+        Class<?>[] two = new Class<?>[]{int.class, int.class};
+        boolean placed = true;
+        for (int kind : new int[]{608, 610, 611, 612}) {
+            placed &= Integer.valueOf(1).equals(vehicle("onPage", two, kind, 2))
+                    && Integer.valueOf(0).equals(vehicle("onPage", two, kind, 7))
+                    && Integer.valueOf(0).equals(vehicle("onPage", two, kind, 6));
+        }
+        check(placed, "Full Link rows only on page 2");
+        check(Integer.valueOf(0).equals(vehicle("onPage", two, 900, 2)) && Integer.valueOf(-1).equals(vehicle("onPage", two, 600, 7))
+                && Integer.valueOf(-1).equals(vehicle("onPage", two, 609, 7)), "page 2 shows nothing else; other pages unchanged");
+        for (String property : new String[]{"compact", "side"}) {
+            new java.io.File(System.getProperty("moi3.aawide." + property + "File")).delete();
+            System.clearProperty("moi3.aawide." + property);
+        }
+        check(Boolean.FALSE.equals(vehicle("checked", one, 610)) && String.valueOf(vehicle("label", one, 610)).startsWith("Barra lateral compacta"),
+                "compact bar off by default: " + vehicle("label", one, 610));
+        vehicle("toggle", one, 610);
+        check(Boolean.TRUE.equals(vehicle("checked", one, 610)) && "true".equals(System.getProperty("moi3.aawide.compact")),
+                "compact bar on, published for aa-wide");
+        System.clearProperty("moi3.aawide.compact");
+        check(Boolean.TRUE.equals(vehicle("checked", one, 610)), "compact bar read back from the file");
+        check(String.valueOf(vehicle("label", one, 611)).endsWith("lado izquierdo"), "left side by default: " + vehicle("label", one, 611));
+        vehicle("toggle", one, 611);
+        check(String.valueOf(vehicle("label", one, 611)).endsWith("lado derecho") && "right".equals(System.getProperty("moi3.aawide.side")),
+                "tap -> right side: " + vehicle("label", one, 611));
+        vehicle("toggle", one, 611);
+        check("left".equals(System.getProperty("moi3.aawide.side")), "tap -> left again");
+        System.setProperty("moi3.aawide.shift", "12");
+        check(String.valueOf(vehicle("label", one, 612)).contains("12 px"), "position row shows 12 px: " + vehicle("label", one, 612));
+        vehicle("toggle", one, 612);
+        check("16".equals(System.getProperty("moi3.aawide.shift")), "position row tap -> 16 px");
+        System.clearProperty("moi3.aawide.shift");
         for (String name : new String[]{"moi3.performance.TileSettingsPanel", "moi3.performance.TileSettingsPanel$Row",
                 "moi3.performance.TileSettingsPanel$Row$1", "moi3.performance.TileSettingsPanel$State"}) {
             java.io.InputStream in2 = ExtraRowsTest.class.getClassLoader().getResourceAsStream(name.replace('.', '/') + ".class");

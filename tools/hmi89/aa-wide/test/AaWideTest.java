@@ -56,6 +56,9 @@ public class AaWideTest {
                 if (n.startsWith("set_")) { state.put(n.substring(4), args[0]); return null; }
                 if (n.equals("getChildren")) return state.get("children");
                 if (n.equals("areParentsVisible")) return !Boolean.FALSE.equals(state.get("parentsVisible"));
+                if (n.equals("getLocalTransform")) return state.get("transform");
+                if (n.equals("getAbsX")) return state.containsKey("absX") ? state.get("absX") : state.get("x");
+                if (n.equals("getAbsY")) return state.containsKey("absY") ? state.get("absY") : state.get("y");
                 if (n.equals("getAbsAlpha")) return Integer.valueOf(255);
                 if (n.startsWith("get_")) return state.get(n.substring(4));
                 if (n.startsWith("is_")) return state.get(n.substring(3));
@@ -73,6 +76,9 @@ public class AaWideTest {
         Map<String, Object> m = new HashMap<String, Object>();
         m.put("visible", Boolean.TRUE);
         m.put("x", Integer.valueOf(0));
+        m.put("y", Integer.valueOf(0));
+        m.put("width", Integer.valueOf(200));
+        m.put("height", Integer.valueOf(700));
         return m;
     }
 
@@ -242,6 +248,63 @@ public class AaWideTest {
         aa.lifeCycle = LifeCycle.INITIALIZED;
         AaWide.tick();
         System.clearProperty("moi3.aawide.enabled");
+
+        System.out.println("== compact bar on the right (Full Link settings), next session");
+        System.setProperty("moi3.aawide.compact", "true");
+        System.setProperty("moi3.aawide.side", "right");
+        h = AaWide.streamHeight(1344, 696);
+        w = AaWide.streamWidth(1344, h);
+        check(w == 1452 && h == 696, "phone asked for 1452x696 (1560 - 100 bar - 8 px)");
+        climate.put("y", Integer.valueOf(86)); climate.put("width", Integer.valueOf(199)); climate.put("height", Integer.valueOf(220));
+        de.vw.mib.graphics.math.Transform climateTransform = new de.vw.mib.graphics.math.Transform();
+        climate.put("transform", climateTransform);
+        Map<String, Object> button = visible();
+        button.put("x", Integer.valueOf(10)); button.put("y", Integer.valueOf(10));
+        button.put("width", Integer.valueOf(177)); button.put("height", Integer.valueOf(200)); button.put("name", "Button_climate");
+        climate.put("children", new WidgetModel[]{widget(de.vw.mib.widgets.models.ContainerModel.class, button)});
+        aa.lifeCycle = LifeCycle.ACTIVATED;
+        canvasState.put("x", 200); canvasState.put("width", 1344);
+        AaWide.tick();
+        AaWide.tick();
+        check(second.setDimensionSoa5DataSource[0] == 1452 && second.setDimensionSoa6DataSource[0] == 0,
+                "skin data sources: canvas x 0 (screen 8), 1452 wide; module not disabled");
+        check(Integer.valueOf(0).equals(canvasState.get("x")) && Integer.valueOf(1452).equals(canvasState.get("width")),
+                "canvas left of the bar");
+        check(home(climate) && home(menu), "climate and menu bars stay on screen (not parked)");
+        check(parked(status) && Integer.valueOf(-4000).equals(desktopTabbar.get("x")), "status bar and desktop tab strip still parked");
+        de.vw.mib.graphics.math.Tuple3f scale = climateTransform.getScale(), move = climateTransform.getTranslation();
+        check(Math.abs(scale.x - 0.5f) < 0.001f && Math.abs(scale.y - 0.5f) < 0.001f, "climate bar drawn at half size: " + scale.x);
+        check(Math.abs(move.x - 1460f) < 0.01f && Math.abs(move.y - 218f) < 0.01f,
+                "climate bar drawn at 1460,218 (right column, centred on y 350): " + move.x + "," + move.y);
+        de.vw.mib.graphics.Insets ci = (de.vw.mib.graphics.Insets) climate.get("touchInsets");
+        check(ci != null && ci.left == 1460 && ci.top == 132 && ci.right == -1360 && ci.bottom == -22,
+                "climate touch area = drawn area (insets " + (ci == null ? null : ci.left + "," + ci.top + "," + ci.right + "," + ci.bottom) + ")");
+        de.vw.mib.graphics.Insets bi = (de.vw.mib.graphics.Insets) button.get("touchInsets");
+        // button abs 10,96 177x200 -> drawn 1465,223 88.5x100
+        check(bi != null && bi.left == 1455 && bi.top == 127 && bi.right == -1366 && bi.bottom == -27,
+                "button touch area = drawn area (insets " + (bi == null ? null : bi.left + "," + bi.top + "," + bi.right + "," + bi.bottom) + ")");
+        climateTransform.setScale(1f, 1f, 1f);
+        AaWide.tick();
+        check(Math.abs(climateTransform.getScale().x - 0.5f) < 0.001f, "factory reset of the transform is undone on the next tick");
+        aa.lifeCycle = LifeCycle.INITIALIZED;
+        AaWide.tick();
+        check(climate.get("touchInsets") == null && button.get("touchInsets") == null, "touch areas restored when AA is left");
+        check(Math.abs(climateTransform.getScale().x - 1f) < 0.001f, "climate bar back to full size");
+        check(home(status), "status bar back");
+
+        System.out.println("== compact bar on the left, next session");
+        System.setProperty("moi3.aawide.side", "left");
+        check(AaWide.streamWidth(1344, AaWide.streamHeight(1344, 696)) == 1460, "phone asked for 1460x696");
+        aa.lifeCycle = LifeCycle.ACTIVATED;
+        AaWide.tick();
+        check(Integer.valueOf(92).equals(canvasState.get("x")) && Integer.valueOf(1460).equals(canvasState.get("width")),
+                "canvas right of the bar (screen x 100..1560)");
+        check(Math.abs(climateTransform.getTranslation().x) < 0.01f, "climate bar drawn at x 0");
+        aa.lifeCycle = LifeCycle.INITIALIZED;
+        AaWide.tick();
+        System.clearProperty("moi3.aawide.compact");
+        System.clearProperty("moi3.aawide.side");
+        AaWide.streamWidth(1344, AaWide.streamHeight(1344, 696));
 
         System.out.println("== unexpected skin values -> module stays inactive");
         Am__0 odd = new Am__0();
