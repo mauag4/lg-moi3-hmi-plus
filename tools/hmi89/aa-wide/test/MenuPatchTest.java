@@ -29,7 +29,7 @@ public class MenuPatchTest {
         }
         Class<?> filter = Class.forName("moi3.performance.MenuFilter");
         Method top = filter.getMethod("top", int[].class);
-        check(Arrays.equals((int[]) top.invoke(null, (Object) new int[]{500, 501}), new int[]{500, 501}),
+        check(Arrays.equals((int[]) top.invoke(null, (Object) new int[]{501, 504}), new int[]{501, 504}),
                 "never returns an empty menu");
         System.out.println("\nRESULT: " + (failures == 0 ? "ALL PASSED" : failures + " FAILED"));
         System.exit(failures == 0 ? 0 : 1);
