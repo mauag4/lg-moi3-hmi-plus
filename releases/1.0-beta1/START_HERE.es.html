@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Instalación de HMI+ 1.0 Beta 1</title>
+<style>
+body { font: 18px/1.6 system-ui, sans-serif; background: #13171b; color: #eee; max-width: 850px; margin: 40px auto; padding: 20px }
+h1 { color: #d7a77d }
+h2 { margin-top: 36px }
+code { background: #252d33; padding: 3px 7px }
+a { color: #f0c4a0 }
+</style>
+<h1>HMI+ 1.0 Beta 1</h1>
+<p>Para LG MOI3 con firmware <strong>H42.325.153</strong> y el ejecutable y receptor de Android Auto correspondientes. HMI+ añade mosaicos y ajustes personalizados, mapas de Android Auto en el cuadro de instrumentos y en el mosaico de Navegación de la pantalla de inicio, y la hora de llegada y la distancia restante de fábrica en el cuadro.</p>
+<h2>Novedades</h2>
+<ul>
+<li>Los títulos de los indicadores tienen más espacio sobre las etiquetas de la escala y usan la tipografía de estilo de fábrica desde que aparecen por primera vez.</li>
+<li>El nuevo mosaico Shift light tiene zonas de aviso de RPM Amarilla y Roja ajustables y un aviso SHIFT en rojo.</li>
+<li>El nuevo ajuste Ocultar títulos quita los rótulos de los mosaicos personalizados.</li>
+<li>El italiano ya está disponible para los ajustes de HMI+, los mosaicos, los monitores, los controles de iluminación ambiental y los sonidos de bienvenida y despedida.</li>
+<li>Los créditos agradecen a Remko y François su apoyo.</li>
+<li>Los créditos también muestran "no thanks to Vasco and Boris" justo debajo de esa línea.</li>
+<li>Corregidos los fondos de los monitores con otros skins y las preferencias de unidades de fábrica en los mosaicos y monitores personalizados.</li>
+<li>Corregido el recorte del Shift light en el noveno mosaico del escritorio.</li>
+</ul>
+<h2>Preparar el USB</h2>
+<p>Extrae el ZIP completo en la raíz de una unidad USB. Mantén los nombres y la estructura de <code>Data</code>, <code>Meta</code>, <code>fix_hw_partnumber.sh</code> y <code>HMI+</code>. No modifiques los archivos de actualización de fábrica ni los archivos de sistema de HMI+ incluidos.</p>
+<h2>Instalar con el coche aparcado</h2>
+<ol>
+<li>Desconecta el teléfono y mantén encendida la unidad de infoentretenimiento.</li>
+<li>Inserta la unidad USB como único USB de actualización y selecciona este paquete en el menú de actualización de software de la unidad.</li>
+<li>Espera a que termine el proceso de actualización. El instalador escribe su estado en <code>HMI+/result.txt</code>. Si indica un fallo o sigue diciendo que la instalación ha comenzado, consulta <code>HMI+/logs/software-update.log</code>.</li>
+<li>Si el resultado es correcto, reinicia por completo el infoentretenimiento una vez, de forma normal, con el teléfono desconectado.</li>
+</ol>
+<p>La pantalla de actualización puede mostrar el texto del paquete original. El archivo de resultado es el que identifica la instalación de HMI+.</p>
+<p>El instalador puede rechazar una instalación de desarrollo anterior. Conserva su rollback existente y usa su procedimiento de migración protegido antes de pasar a este instalador USB.</p>
+<h2>Configurar el Shift light</h2>
+<p>Ajusta <strong>RPM de aviso amarillo</strong> y <strong>RPM de aviso de cambio rojo</strong> en HMI+ → Display &amp; tiles. Los cambios hechos en los ajustes se aplican al momento y se guardan. El aviso rojo SHIFT permanece apagado hasta que eliges un valor de RPM de aviso rojo adecuado para tu vehículo; este paquete no trae ningún valor predefinido universal. La calibración existente se conserva al actualizar y al hacer rollback.</p>
+<h2>Actualizar o volver a la versión anterior</h2>
+<p>Una vez que HMI+ gestiona la unidad, usa Ajustes del sistema &rarr; HMI+ &rarr; Updates &amp; information para revisar e instalar las siguientes versiones desde USB o para seleccionar la versión anterior. Las preferencias guardadas, los módulos adicionales compatibles y los archivos ESD personalizados se siguen usando. Un reinicio activa la versión seleccionada.</p>
+<h2>Restaurar o desinstalar</h2>
+<p>Con el USB insertado, escribe <code>rollback</code>, <code>restore-stock</code> o <code>uninstall</code> en <code>HMI+/action.txt</code> y vuelve a ejecutar esta actualización de software. Mientras el menú de HMI+ funcione, las mismas acciones están disponibles desde él.</p>
+<p>La desinstalación tiene dos fases. La primera ejecución restaura el arranque y el audio de fábrica. Reinicia por completo con el sistema de fábrica y después vuelve a ejecutar la misma actualización USB con <code>uninstall</code> para eliminar los archivos y las copias de seguridad de HMI+. Antes de la segunda ejecución, guarda las preferencias, módulos adicionales, archivos ESD o registros que quieras conservar. Al terminar, vuelve a escribir <code>install</code> en <code>action.txt</code>.</p>
+<p>Para obtener solo los registros, escribe <code>diagnostics</code> en <code>action.txt</code>.</p>
+</html>
