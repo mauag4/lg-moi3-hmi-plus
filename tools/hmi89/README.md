@@ -75,6 +75,33 @@ Two problems, both seen in car logs:
 real `DrivingProfileMemory`. It fails on the unpatched tile-runtime and passes
 on the patched one.
 
+## h89c14: boot guard, boot history, driving profile at start
+
+- Boot guard: c9-c13 cleared the launch counter only after the HMI had run for
+  90 s, so two starts that were switched off within 90 s (a short trip, opening
+  the car without driving) made the next start run the factory HMI, without
+  any HMI+ change, until the unit was restarted. Now the counter is cleared as
+  soon as `vw-hmi.service` is active, or when the system stops the launcher in an
+  orderly way. Only an HMI+ JVM that exits with an error within 180 s counts as a
+  failed launch.
+- Boot history: the launcher logs every decision (HMI+ or factory, counter,
+  ready time, JVM exit) to `/data/hmiplus-boot-history.log`. The boot worker
+  adds one summary per boot to `/vw/hmiplus/logs/boot-history.log`: which main
+  class runs, the release, the counter, and the discovery and boot log tails.
+  USB `diagnostics` copies both files.
+- "Vehicle preferences" gets a row after the driving profile memory status:
+  "Modo al encender: ...". Each tap moves to the next profile the car offers
+  (Comfort, Sport, CUPRA, Individual, ...), then back to "el ultimo usado" (the
+  stock memory). With a fixed profile, HMI+ requests it at every start (same
+  conditions as the memory: ignition on, car at standstill), and changes while
+  driving are not saved. Switching "Recordar perfil de conducción" off also
+  clears the fixed profile. Profile names follow the DSI CHARISMAPROFILES
+  numbers (3 = dynamic shown as Sport, 6 = race/sport shown as CUPRA); check
+  them on the car.
+
+`run_tests.sh HMI_JAR HMIPROBE_OUT NAVPROBE_OUT WORK [OLD_PACKAGE]` builds the
+package and runs the installer and JVM tests in one go.
+
 ## Build
 
 Needs Python 3, a JDK (javac, jar; tested with JDK 21) and the factory
@@ -102,7 +129,8 @@ variant.
   - patched backend and hook (`BackendPatchTest`, `ProfileRestoreTest`);
   - menu filter (`MenuPatchTest`);
   - extra rows (`ExtraRowsTest`);
-  - profile hook driver (`ProfileProbeTest`).
+  - profile hook driver (`ProfileProbeTest`);
+  - driving profile at start (`StartupProfileTest`).
 
   Compile them against the factory jar and the built `tile-runtime.jar`.
 

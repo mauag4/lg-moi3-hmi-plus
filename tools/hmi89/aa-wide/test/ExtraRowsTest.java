@@ -156,7 +156,13 @@ public class ExtraRowsTest {
         int[] vbase = (int[]) vk.invoke(null);
         int[] vrows = (int[]) vehicle("kinds", none);
         System.out.println("  rows " + Arrays.toString(vrows));
-        check(vrows.length == vbase.length + 1 && vrows[vbase.length] == 608, "Vehicle rows + full screen (608)");
+        check(vrows.length == vbase.length + 2 && vrows[vrows.length - 1] == 608, "Vehicle rows + full screen (608) last");
+        int startupAt = -1, statusAt = -1;
+        for (int i = 0; i < vrows.length; i++) {
+            if (vrows[i] == 609) startupAt = i;
+            if (vrows[i] == 603) statusAt = i;
+        }
+        check(startupAt >= 0 && (statusAt < 0 || startupAt == statusAt + 1), "start profile row (609) after the profile status row");
         check(Boolean.TRUE.equals(vehicle("owns", one, 608)) && Boolean.TRUE.equals(vehicle("available", one, 608))
                 && Boolean.FALSE.equals(vehicle("information", one, 608)) && Boolean.FALSE.equals(vehicle("showInformation", one, 608)),
                 "608 owned, available, a switch");
@@ -170,7 +176,7 @@ public class ExtraRowsTest {
         vehicle("toggle", one, 608);
         check(Boolean.TRUE.equals(vehicle("checked", one, 608)), "toggle -> on");
         check(vehicle("label", one, 600).equals(vehicleOriginal("label", 600)) && Boolean.TRUE.equals(vehicle("owns", one, 600))
-                && Boolean.FALSE.equals(vehicle("owns", one, 609)), "other vehicle rows delegated");
+                && Boolean.FALSE.equals(vehicle("owns", one, 610)), "other vehicle rows delegated");
         for (String name : new String[]{"moi3.performance.TileSettingsPanel", "moi3.performance.TileSettingsPanel$Row",
                 "moi3.performance.TileSettingsPanel$Row$1", "moi3.performance.TileSettingsPanel$State"}) {
             java.io.InputStream in2 = ExtraRowsTest.class.getClassLoader().getResourceAsStream(name.replace('.', '/') + ".class");
